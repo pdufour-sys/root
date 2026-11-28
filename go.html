@@ -1,0 +1,1404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Go</title>
+
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+
+    <style>
+      :root {
+          --bg: #f4f1e4;
+          --bg-accent: #e8e2c4;
+          --card: #ffffff;
+          --text: #2a2a2a;
+          --muted: #6b6b6b;
+          --heading: #1f3a5f;
+          --link: #1f5fa8;
+          --link-hover: #c0532b;
+          --border: #e2ddc8;
+          --shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+
+          /* Players: you are orange, the computer is blue. */
+          --you: #c0532b;
+          --you-tint: #f8e7de;
+          --cpu: #1f5fa8;
+          --cpu-tint: #e2ecf8;
+          --draw: #857d68;
+          --random-tint: #f4ebcf;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+          margin: 0;
+          padding: 0;
+          min-height: 100%;
+          font-family: "Inter", Arial, sans-serif;
+          color: var(--text);
+          background: linear-gradient(180deg, var(--bg-accent) 0%, var(--bg) 320px);
+      }
+
+      a { color: var(--link); text-decoration: none; font-weight: 500; }
+      a:hover, a:focus-visible { color: var(--link-hover); text-decoration: underline; }
+
+      .top { max-width: 980px; margin: 0 auto; padding: 18px 16px 0; font-size: 0.9rem; }
+
+      header { text-align: center; padding: 14px 16px 26px; }
+      header h1 {
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: clamp(1.9rem, 4.5vw, 2.6rem);
+          font-weight: 700;
+          letter-spacing: 0.03em;
+          color: var(--heading);
+          margin: 0;
+      }
+      header .sub { margin: 8px 0 0; color: var(--muted); }
+      header .rule { width: 64px; height: 4px; margin: 16px auto 0; border-radius: 2px; background: var(--link-hover); }
+
+      main { max-width: 980px; margin: 0 auto; padding: 0 16px 64px; }
+
+      /* ---------- Scoreboard ---------- */
+      .scoreboard {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+          margin-bottom: 20px;
+      }
+      .tile {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-top: 4px solid var(--c);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 10px 8px 12px;
+          text-align: center;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: space-between;
+      }
+      .tile.you { --c: var(--you); }
+      .tile.cpu { --c: var(--cpu); }
+      .tile.last { --c: var(--draw); }
+      .tile .label {
+          display: block;
+          font-size: 0.78rem;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          color: var(--muted);
+      }
+      .tile .count {
+          display: inline-block;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 2.2rem;
+          font-weight: 700;
+          line-height: 1.15;
+          color: var(--c);
+          font-variant-numeric: tabular-nums;
+      }
+      .tile .count.result { font-size: 1.6rem; line-height: 1.5; }
+      .tile .count.bump { animation: bump 0.5s ease; }
+      @keyframes bump { 35% { transform: scale(1.3); } }
+      @media (max-width: 420px) {
+          .tile .label { font-size: 0.72rem; letter-spacing: 0.03em; }
+          .tile .count.result { font-size: 1.3rem; }
+      }
+
+      /* ---------- Layout ---------- */
+      .layout {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 340px;
+          gap: 20px;
+          align-items: start;
+      }
+      .side { display: grid; gap: 20px; }
+      @media (max-width: 860px) {
+          .layout { grid-template-columns: minmax(0, 1fr); }
+      }
+
+      .card {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 20px 22px;
+      }
+      .card h2, .card h3 { font-family: "Space Grotesk", Arial, sans-serif; color: var(--heading); margin: 0; }
+      .card h2 { font-size: 1.35rem; }
+      .card h3 {
+          font-size: 1.05rem;
+          margin-bottom: 12px;
+          padding-bottom: 8px;
+          border-bottom: 2px solid var(--border);
+      }
+      @media (max-width: 520px) {
+          .card { padding: 16px 12px; }
+      }
+
+      .play-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 14px;
+      }
+      .pill {
+          font-size: 0.8rem;
+          font-weight: 600;
+          padding: 4px 11px;
+          border-radius: 999px;
+          color: var(--c);
+          background: var(--t);
+      }
+      .pill.you { --c: var(--you); --t: var(--you-tint); }
+      .pill.cpu { --c: var(--cpu); --t: var(--cpu-tint); }
+
+      /* ---------- Board (SVG) ---------- */
+      .board-area { display: flex; justify-content: center; }
+      .goban {
+          display: block;
+          width: 100%;
+          max-width: 560px;
+          height: auto;
+          aspect-ratio: 1 / 1;
+          border-radius: 6px;
+          box-shadow: 0 8px 20px rgba(70, 45, 20, 0.28);
+          touch-action: manipulation;
+          -webkit-user-select: none;
+          user-select: none;
+          -webkit-tap-highlight-color: transparent;
+      }
+      .goban:focus { outline: none; }
+      .goban:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+      .goban.clickable { cursor: pointer; }
+      .goban .wood { fill: url(#wood); }
+      .goban .lines { fill: none; stroke: #4b3a20; stroke-width: 1.2; }
+      .goban .star { fill: #4b3a20; }
+      .goban .coord {
+          fill: #6b5532;
+          font: 600 13px "Inter", Arial, sans-serif;
+          text-anchor: middle;
+          dominant-baseline: central;
+      }
+      .goban .st.b { fill: url(#stoneB); }
+      .goban .st.w { fill: url(#stoneW); stroke: #a3a3a3; stroke-width: 0.8; }
+      .goban .st.fresh { animation: place 0.18s ease-out; transform-box: fill-box; transform-origin: center; }
+      .goban .st.dead { opacity: 0.38; }
+      .goban .terr.b { fill: #1e242b; }
+      .goban .terr.w { fill: #fafafa; stroke: #444; stroke-width: 1; }
+      .goban .ghost { opacity: 0.45; pointer-events: none; }
+      .goban .last { fill: none; stroke-width: 2.5; }
+      .goban .hint { fill: none; stroke: var(--you); stroke-width: 3; }
+      .goban .cursor { fill: none; stroke: var(--link); stroke-width: 3; }
+      @keyframes place { from { transform: scale(1.2); opacity: 0.5; } }
+
+      .captures { margin: 10px 0 0; text-align: center; font-size: 0.85rem; color: var(--muted); }
+
+      .status {
+          min-height: 1.5em;
+          margin: 12px 0 0;
+          text-align: center;
+          font-size: 1.05rem;
+          font-weight: 600;
+          color: var(--heading);
+      }
+      .status.you { color: var(--you); }
+      .status.cpu { color: var(--cpu); }
+      .status.note { color: #9a4b16; }
+      .status.thinking { color: var(--cpu); animation: pulse 0.9s ease-in-out infinite alternate; }
+      @keyframes pulse { from { opacity: 1; } to { opacity: 0.45; } }
+      .progress { min-height: 1.2em; margin: 2px 0 0; text-align: center; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+      /* Score count at the end of a game */
+      .tally {
+          display: grid;
+          gap: 6px;
+          max-width: 460px;
+          margin: 10px auto 0;
+          padding: 10px 14px;
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          background: #fbf9f2;
+          font-size: 0.9rem;
+      }
+      .tally[hidden] { display: none; }
+      .tally .row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+      .tally .calc { color: var(--muted); font-size: 0.82rem; }
+      .tally .total { font-family: "Space Grotesk", Arial, sans-serif; font-size: 1.15rem; font-weight: 700; color: var(--heading); text-align: right; }
+      .tally .row.winner .total::after { content: " \2713"; color: #2f7d32; }
+      .stone-dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #555; }
+      .stone-dot.b { background: radial-gradient(circle at 35% 30%, #6a6a6a, #050505 75%); }
+      .stone-dot.w { background: radial-gradient(circle at 35% 30%, #fff, #c9c9c9 80%); }
+
+      .actions {
+          display: flex;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-top: 14px;
+      }
+      .btn {
+          font: inherit;
+          font-weight: 600;
+          font-size: 0.95rem;
+          padding: 9px 16px;
+          border-radius: 8px;
+          border: 1px solid transparent;
+          cursor: pointer;
+          transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+      }
+      .btn[hidden] { display: none; }
+      .btn:disabled { opacity: 0.45; cursor: default; }
+      .btn:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+      .btn.primary { background: var(--heading); color: #fff; }
+      .btn.primary:hover { background: #2b4f7e; }
+      .btn.quiet { background: transparent; color: var(--muted); border-color: var(--border); }
+      .btn.quiet:hover:not(:disabled) { color: var(--text); border-color: #cbc3a6; }
+      .btn.quiet.armed { background: var(--you); border-color: var(--you); color: #fff; }
+
+      /* ---------- Settings ---------- */
+      .field-label { display: block; font-size: 0.9rem; font-weight: 500; margin-bottom: 6px; }
+      .field-label.spaced { margin-top: 18px; }
+      .seg {
+          display: grid;
+          grid-template-columns: repeat(var(--n, 5), 1fr);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+          overflow: hidden;
+      }
+      .seg input { position: absolute; opacity: 0; pointer-events: none; }
+      .seg label {
+          padding: 7px 0;
+          text-align: center;
+          font-weight: 600;
+          color: var(--muted);
+          border-left: 1px solid var(--border);
+          cursor: pointer;
+          transition: background-color 0.15s, color 0.15s;
+      }
+      .seg label:first-of-type { border-left: 0; }
+      .seg label:hover { background: #f7f4ea; }
+      .seg input:checked + label { background: var(--heading); color: #fff; }
+      .seg input:focus-visible + label { outline: 3px solid var(--link); outline-offset: -3px; }
+      .level-desc { margin: 8px 0 0; font-size: 0.86rem; min-height: 1.3em; }
+      .level-desc b { color: var(--heading); }
+
+      .slider-row { display: flex; align-items: center; gap: 12px; }
+      .slider-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--heading); cursor: pointer; }
+      .slider-row output {
+          min-width: 3.3em;
+          text-align: right;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 1.35rem;
+          font-weight: 700;
+          color: var(--heading);
+          font-variant-numeric: tabular-nums;
+      }
+      .hint { margin: 10px 0 0; font-size: 0.84rem; line-height: 1.45; color: var(--muted); }
+      .hint b { color: var(--text); font-weight: 600; }
+
+      /* ---------- Move list ---------- */
+      .moves-empty { margin: 0; font-size: 0.9rem; color: var(--muted); }
+      .moves-empty[hidden] { display: none; }
+      .moves {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          display: grid;
+          gap: 2px;
+          max-height: 380px;
+          overflow-y: auto;
+      }
+      .move {
+          display: grid;
+          grid-template-columns: 2.4em 14px minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 7px;
+          padding: 4px 6px;
+          border-radius: 6px;
+          font-size: 0.92rem;
+      }
+      .move:hover { background: #f7f4ea; }
+      .move:last-child { background: #f3efe2; }
+      .mv-n { text-align: right; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .mv-at { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mv-at b { font-weight: 600; }
+      .move.you .mv-at b { color: var(--you); }
+      .move.cpu .mv-at b { color: var(--cpu); }
+      .tag {
+          font-size: 0.68rem;
+          font-weight: 600;
+          letter-spacing: 0.05em;
+          text-transform: uppercase;
+          padding: 2px 7px;
+          border-radius: 999px;
+      }
+      .tag.best { background: var(--cpu-tint); color: var(--cpu); }
+      .tag.random { background: var(--random-tint); color: #86681a; }
+
+      @media (prefers-reduced-motion: reduce) {
+          .tile .count.bump, .status.thinking, .goban .st.fresh { animation: none; }
+      }
+    </style>
+</head>
+<body>
+  <nav class="top"><a href="index.html">&larr; PDUFOUR's AI ROOT</a></nav>
+
+  <header>
+    <h1>Go</h1>
+    <p class="sub">Surround more of the board than the computer. A series of games, taking turns to play Black.</p>
+    <div class="rule"></div>
+  </header>
+
+  <main>
+    <section class="scoreboard" aria-label="Score">
+      <div class="tile you"><span class="label">You</span><span class="count" id="scoreYou">0</span></div>
+      <div class="tile last"><span class="label">Last game</span><span class="count result" id="lastResult">&ndash;</span></div>
+      <div class="tile cpu"><span class="label">Computer</span><span class="count" id="scoreCpu">0</span></div>
+    </section>
+
+    <div class="layout">
+      <section class="card play" aria-labelledby="gameTitle">
+        <div class="play-head">
+          <h2 id="gameTitle">Game 1</h2>
+          <span class="pill you" id="sidePill">You play Black</span>
+        </div>
+
+        <div class="board-area">
+          <svg class="goban" id="goban" tabindex="0" role="application" xmlns="http://www.w3.org/2000/svg"
+               aria-label="Go board. Arrow keys move around the board; Enter places a stone." aria-describedby="status"></svg>
+        </div>
+
+        <p class="captures" id="captures"></p>
+        <p class="status" id="status" role="status"></p>
+        <p class="progress" id="progress" aria-hidden="true"></p>
+        <div class="tally" id="tally" hidden></div>
+
+        <div class="actions">
+          <button type="button" class="btn primary" id="acceptBtn" hidden>Accept score</button>
+          <button type="button" class="btn quiet" id="resumeBtn" hidden>Resume play</button>
+          <button type="button" class="btn primary" id="nextBtn" hidden>Next game</button>
+          <button type="button" class="btn quiet" id="passBtn">Pass</button>
+          <button type="button" class="btn quiet" id="resignBtn">Resign</button>
+          <button type="button" class="btn quiet" id="resetBtn">Reset series</button>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card">
+          <h3>Difficulty</h3>
+          <div class="field-label" id="levelLabel">Computer strength</div>
+          <div class="seg" role="radiogroup" aria-labelledby="levelLabel">
+            <input type="radio" name="level" id="lv1" value="1"><label for="lv1">1</label>
+            <input type="radio" name="level" id="lv2" value="2" checked><label for="lv2">2</label>
+            <input type="radio" name="level" id="lv3" value="3"><label for="lv3">3</label>
+            <input type="radio" name="level" id="lv4" value="4"><label for="lv4">4</label>
+            <input type="radio" name="level" id="lv5" value="5"><label for="lv5">5</label>
+          </div>
+          <p class="level-desc" id="levelDesc"></p>
+
+          <label for="randomPct" class="field-label spaced">Chance each computer move is random</label>
+          <div class="slider-row">
+            <input type="range" id="randomPct" min="0" max="100" step="1" value="0" autocomplete="off">
+            <output id="randomOut" for="randomPct">0%</output>
+          </div>
+          <p class="hint">The computer judges a move by playing many quick random games from it to the end, then picks the move that won most often (Monte Carlo tree search). More games means stronger play. Changes apply from the computer's next move.</p>
+        </section>
+
+        <section class="card">
+          <h3>Board</h3>
+          <div class="field-label" id="sizeLabel">Board size</div>
+          <div class="seg" style="--n: 3" role="radiogroup" aria-labelledby="sizeLabel">
+            <input type="radio" name="size" id="sz9" value="9" checked><label for="sz9">9 &times; 9</label>
+            <input type="radio" name="size" id="sz13" value="13"><label for="sz13">13 &times; 13</label>
+            <input type="radio" name="size" id="sz19" value="19"><label for="sz19">19 &times; 19</label>
+          </div>
+          <p class="hint" id="sizeNote">9 &times; 9 is quickest, and where the computer plays best.</p>
+          <p class="hint"><b>Scoring:</b> your stones on the board plus the empty points you surround. White gets 7.5 extra points (komi) for moving second. The game ends when both players pass in a row.</p>
+        </section>
+
+        <section class="card">
+          <h3>Moves this game</h3>
+          <p class="moves-empty" id="movesEmpty"></p>
+          <ol class="moves" id="moves"></ol>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    /* ---------- Go rules and the computer player (no page code here) ---------- */
+    const GoCore = (() => {
+      'use strict';
+
+      const EMPTY = 0, BLACK = 1, WHITE = 2, EDGE = 3, PASS = -1;
+      const LETTERS = 'ABCDEFGHJKLMNOPQRST';   // Go coordinates skip the letter I
+
+      // Scratch space for flood fills, sized for the largest (19 x 19) board plus its border.
+      const SPACE = 21 * 21;
+      const mark = new Int32Array(SPACE), libMark = new Int32Array(SPACE), stack = new Int32Array(SPACE);
+      let stamp = 0;
+
+      let seed = (Math.random() * 0x7fffffff) | 1;
+      const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
+
+      /** A board with a one-point border all round, so neighbours never fall off the edge. */
+      class Board {
+        constructor(n) {
+          this.n = n;
+          const w = this.w = n + 2;
+          this.off = [-w, w, -1, 1];
+          this.diag = [-w - 1, -w + 1, w - 1, w + 1];
+          this.cells = new Uint8Array(w * w).fill(EDGE);
+          this.points = new Int32Array(n * n);
+          this.empty = new Int32Array(n * n);          // the empty points, in no particular order
+          this.emptyAt = new Int32Array(w * w).fill(-1);
+          this.emptyCount = 0;
+          let k = 0;
+          for (let r = 0; r < n; r++) {
+            for (let c = 0; c < n; c++) {
+              const p = (r + 1) * w + c + 1;
+              this.cells[p] = EMPTY;
+              this.points[k++] = p;
+              this.addEmpty(p);
+            }
+          }
+          this.ko = 0;              // point that may not be played this turn (0 = none)
+          this.toMove = BLACK;
+          this.passes = 0;          // passes in a row
+          this.last = 0;            // last move: a point, PASS, or 0 before the first move
+          this.moves = 0;
+          this.captures = [0, 0, 0];
+        }
+        copyFrom(o) {
+          this.cells.set(o.cells);
+          this.empty.set(o.empty);
+          this.emptyAt.set(o.emptyAt);
+          this.emptyCount = o.emptyCount;
+          this.ko = o.ko; this.toMove = o.toMove; this.passes = o.passes; this.last = o.last; this.moves = o.moves;
+          this.captures[1] = o.captures[1]; this.captures[2] = o.captures[2];
+          return this;
+        }
+        addEmpty(p) { this.emptyAt[p] = this.emptyCount; this.empty[this.emptyCount++] = p; }
+        removeEmpty(p) {
+          const i = this.emptyAt[p], last = this.empty[--this.emptyCount];
+          this.empty[i] = last;
+          this.emptyAt[last] = i;
+          this.emptyAt[p] = -1;
+        }
+        point(row, col) { return (row + 1) * this.w + col + 1; }   // row 0 is the top
+        row(p) { return ((p / this.w) | 0) - 1; }
+        col(p) { return (p % this.w) - 1; }
+        name(p) { return p === PASS ? 'pass' : LETTERS[this.col(p)] + (this.n - this.row(p)); }
+      }
+
+      /** Liberties of the group at p, counting at most `max` and never counting point `skip`. */
+      function liberties(b, p, max, skip) {
+        const cells = b.cells, off = b.off, color = cells[p], s = ++stamp;
+        let sp = 0, libs = 0;
+        stack[sp++] = p;
+        mark[p] = s;
+        while (sp > 0) {
+          const q = stack[--sp];
+          for (let k = 0; k < 4; k++) {
+            const r = q + off[k], v = cells[r];
+            if (v === EMPTY) {
+              if (r !== skip && libMark[r] !== s) { libMark[r] = s; if (++libs >= max) return libs; }
+            } else if (v === color && mark[r] !== s) {
+              mark[r] = s;
+              stack[sp++] = r;
+            }
+          }
+        }
+        return libs;
+      }
+
+      /** The only liberty of the group at p if it is in atari, otherwise 0. */
+      function atariPoint(b, p) {
+        const cells = b.cells, off = b.off, color = cells[p], s = ++stamp;
+        let sp = 0, lib = 0;
+        stack[sp++] = p;
+        mark[p] = s;
+        while (sp > 0) {
+          const q = stack[--sp];
+          for (let k = 0; k < 4; k++) {
+            const r = q + off[k], v = cells[r];
+            if (v === EMPTY) {
+              if (!lib) lib = r;
+              else if (lib !== r) return 0;
+            } else if (v === color && mark[r] !== s) {
+              mark[r] = s;
+              stack[sp++] = r;
+            }
+          }
+        }
+        return lib;
+      }
+
+      function removeGroup(b, p) {
+        const cells = b.cells, off = b.off, color = cells[p];
+        let sp = 0, n = 1;
+        stack[sp++] = p;
+        cells[p] = EMPTY;
+        b.addEmpty(p);
+        while (sp > 0) {
+          const q = stack[--sp];
+          for (let k = 0; k < 4; k++) {
+            const r = q + off[k];
+            if (cells[r] === color) { cells[r] = EMPTY; b.addEmpty(r); n++; stack[sp++] = r; }
+          }
+        }
+        return n;
+      }
+
+      function groupOf(b, p) {
+        const cells = b.cells, off = b.off, color = cells[p], seen = new Set([p]), group = [p];
+        for (let i = 0; i < group.length; i++) {
+          for (let k = 0; k < 4; k++) {
+            const r = group[i] + off[k];
+            if (cells[r] === color && !seen.has(r)) { seen.add(r); group.push(r); }
+          }
+        }
+        return group;
+      }
+
+      /** Legal = empty, not the ko point, and not suicide (unless it captures). */
+      function isLegal(b, p, color) {
+        if (p === PASS) return true;
+        if (b.cells[p] !== EMPTY || p === b.ko) return false;
+        const cells = b.cells, off = b.off;
+        for (let k = 0; k < 4; k++) if (cells[p + off[k]] === EMPTY) return true;
+        for (let k = 0; k < 4; k++) {
+          const q = p + off[k], v = cells[q];
+          if (v === color) { if (liberties(b, q, 1, p) > 0) return true; }   // our group keeps a liberty
+          else if (v === 3 - color) { if (liberties(b, q, 2, 0) === 1) return true; }   // we capture
+        }
+        return false;
+      }
+
+      function illegalReason(b, p, color) {
+        if (b.cells[p] !== EMPTY) return 'occupied';
+        if (p === b.ko) return 'ko';
+        return isLegal(b, p, color) ? null : 'suicide';
+      }
+
+      /** Plays a legal move for `color`; returns the number of stones captured. */
+      function play(b, p, color) {
+        b.moves++;
+        b.toMove = 3 - color;
+        if (p === PASS) { b.passes++; b.ko = 0; b.last = PASS; return 0; }
+        const cells = b.cells, off = b.off, opp = 3 - color;
+        cells[p] = color;
+        b.removeEmpty(p);
+        let captured = 0, at = 0;
+        for (let k = 0; k < 4; k++) {
+          const q = p + off[k];
+          if (cells[q] === opp && liberties(b, q, 1, 0) === 0) { captured += removeGroup(b, q); at = q; }
+        }
+        b.ko = 0;
+        if (captured === 1) {   // a lone stone that took a single stone and now has one liberty: ko
+          let alone = true;
+          for (let k = 0; k < 4; k++) if (cells[p + off[k]] === color) { alone = false; break; }
+          if (alone && liberties(b, p, 2, 0) === 1) b.ko = at;
+        }
+        b.captures[color] += captured;
+        b.passes = 0;
+        b.last = p;
+        return captured;
+      }
+
+      /** A point surrounded by our stones whose diagonals don't make it a false eye. */
+      function isEye(b, p, color) {
+        const cells = b.cells, off = b.off, diag = b.diag;
+        for (let k = 0; k < 4; k++) {
+          const v = cells[p + off[k]];
+          if (v !== color && v !== EDGE) return false;
+        }
+        let bad = 0, edge = 0;
+        for (let k = 0; k < 4; k++) {
+          const v = cells[p + diag[k]];
+          if (v === EDGE) edge = 1;
+          else if (v === 3 - color) bad++;
+        }
+        return bad + edge < 2;
+      }
+
+      /** Would playing p leave our new group with a single liberty, without capturing anything? */
+      function isSelfAtari(b, p, color) {
+        const cells = b.cells, off = b.off;
+        cells[p] = color;
+        let atari = liberties(b, p, 2, 0) < 2;
+        for (let k = 0; atari && k < 4; k++) {
+          const q = p + off[k];
+          if (cells[q] === 3 - color && liberties(b, q, 1, 0) === 0) atari = false;
+        }
+        cells[p] = EMPTY;
+        return atari;
+      }
+
+      function capturesAny(b, p, color) {
+        for (let k = 0; k < 4; k++) {
+          const q = p + b.off[k];
+          if (b.cells[q] === 3 - color && atariPoint(b, q) === p) return true;
+        }
+        return false;
+      }
+
+      /** Move choice inside a random game: grab an easy capture, rescue a group, else random. */
+      function playoutMove(b) {
+        const color = b.toMove, cells = b.cells, off = b.off, last = b.last;
+        if (last > 0) {
+          if (cells[last] === 3 - color) {
+            const lib = atariPoint(b, last);
+            if (lib && isLegal(b, lib, color)) return lib;
+          }
+          for (let k = 0; k < 4; k++) {
+            const q = last + off[k];
+            if (cells[q] === color) {
+              const lib = atariPoint(b, q);
+              if (lib && isLegal(b, lib, color) && !isSelfAtari(b, lib, color)) return lib;
+            }
+          }
+        }
+        const empty = b.empty, at = b.emptyAt;
+        for (let k = b.emptyCount; k > 0; k--) {
+          const j = (rnd() * k) | 0, p = empty[j];
+          if (!isEye(b, p, color) && isLegal(b, p, color)) return p;
+          const q = empty[k - 1];   // move p out of the range still being considered
+          empty[k - 1] = p; empty[j] = q; at[p] = k - 1; at[q] = j;
+        }
+        return PASS;
+      }
+
+      /** Plays random moves until both sides pass. amaf records who first played each point. */
+      function playout(b, amaf) {
+        let guard = b.n * b.n * 3;
+        while (b.passes < 2 && guard-- > 0) {
+          const color = b.toMove, p = playoutMove(b);
+          play(b, p, color);
+          if (amaf && p > 0 && !amaf[p]) amaf[p] = color;
+        }
+      }
+
+      /** Stones plus surrounded single points, Black minus White, for a finished random game. */
+      function areaScore(b) {
+        const cells = b.cells, off = b.off, pts = b.points;
+        let s = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i], v = cells[p];
+          if (v === BLACK) s++;
+          else if (v === WHITE) s--;
+          else {
+            let black = false, white = false;
+            for (let k = 0; k < 4; k++) {
+              const u = cells[p + off[k]];
+              if (u === BLACK) black = true; else if (u === WHITE) white = true;
+            }
+            if (black && !white) s++; else if (white && !black) s--;
+          }
+        }
+        return s;
+      }
+
+      function addOwnership(b, own) {
+        const cells = b.cells, off = b.off, pts = b.points;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i], v = cells[p];
+          if (v === BLACK) own[p]++;
+          else if (v === WHITE) own[p]--;
+          else {
+            let black = false, white = false;
+            for (let k = 0; k < 4; k++) {
+              const u = cells[p + off[k]];
+              if (u === BLACK) black = true; else if (u === WHITE) white = true;
+            }
+            if (black && !white) own[p]++; else if (white && !black) own[p]--;
+          }
+        }
+      }
+
+      /* ---------- Monte Carlo tree search with RAVE ---------- */
+      const PRIOR = 10, RAVE_EQUIV = 3000, EXPAND_AFTER = 8, MAX_CHILDREN = 500000, EXPLORE = 0.1;
+
+      class Node {
+        constructor(move, color) {
+          this.move = move;     // the move that led here
+          this.color = color;   // who played it
+          this.kids = null;
+          this.v = 0;           // real visits
+          this.N = PRIOR;       // visits and wins, starting from a prior guess
+          this.W = PRIOR / 2;
+          this.rN = 0;          // "all moves as first" statistics
+          this.rW = 0;
+        }
+      }
+
+      const lineOf = (b, p) => Math.min(b.row(p), b.col(p), b.n - 1 - b.row(p), b.n - 1 - b.col(p));
+      const passAllowed = b => b.last === PASS || b.moves >= b.n * b.n / 2;
+
+      // Children for every sensible move, with priors from simple Go knowledge.
+      function expand(node, b) {
+        const color = b.toMove, kids = [];
+        const early = b.moves < b.n * b.n / 5;
+        const lastRow = b.last > 0 ? b.row(b.last) : -9, lastCol = b.last > 0 ? b.col(b.last) : -9;
+        for (let i = 0; i < b.emptyCount; i++) {
+          const p = b.empty[i];
+          if (isEye(b, p, color) || !isLegal(b, p, color)) continue;
+          const ch = new Node(p, color);
+          if (capturesAny(b, p, color)) { ch.N += 20; ch.W += 20; }
+          else if (isSelfAtari(b, p, color)) ch.N += 20;
+          if (early) {
+            const line = lineOf(b, p);
+            if (line === 0) ch.N += 15;
+            else if (line === 1) ch.N += 5;
+            else if (line <= 3) { ch.N += 5; ch.W += 5; }
+          }
+          if (Math.abs(b.row(p) - lastRow) <= 1 && Math.abs(b.col(p) - lastCol) <= 1) { ch.N += 5; ch.W += 5; }
+          kids.push(ch);
+        }
+        if (!kids.length || passAllowed(b)) {
+          const ch = new Node(PASS, color);
+          ch.W = 2;
+          kids.push(ch);
+        }
+        node.kids = kids;
+        return kids.length;
+      }
+
+      function select(node) {
+        const kids = node.kids, logV = Math.log(node.v + 1);
+        let best = kids[0], bestValue = -Infinity;
+        for (let i = 0; i < kids.length; i++) {
+          const ch = kids[i];
+          let value = ch.W / ch.N;
+          if (ch.rN > 0) {
+            const beta = ch.rN / (ch.rN + ch.N + ch.rN * ch.N / RAVE_EQUIV);
+            value = (1 - beta) * value + beta * (ch.rW / ch.rN);
+          }
+          value += EXPLORE * Math.sqrt(logV / ch.N);
+          if (value > bestValue) { bestValue = value; best = ch; }
+        }
+        return best;
+      }
+
+      /**
+       * Thinks about board for the player to move, in short slices so the page stays
+       * responsive. Calls onProgress(games) as it goes and onDone(result) at the end.
+       * Returns { cancel }.
+       */
+      function think(board, opts, onProgress, onDone) {
+        const root = new Node(board.last, 3 - board.toMove);
+        let children = expand(root, board);
+        const s = new Board(board.n);
+        const amaf = new Uint8Array(board.w * board.w), own = new Int32Array(board.w * board.w), path = [];
+        let games = 0, cancelled = false;
+        const start = performance.now();
+
+        function iterate() {
+          s.copyFrom(board);
+          amaf.fill(0);
+          let node = root, depth = 0;
+          path[depth++] = root;
+          while (node.kids && s.passes < 2) {
+            node = select(node);
+            play(s, node.move, node.color);
+            if (node.move > 0 && !amaf[node.move]) amaf[node.move] = node.color;
+            path[depth++] = node;
+          }
+          if (!node.kids && s.passes < 2 && node.v >= EXPAND_AFTER && children < MAX_CHILDREN) {
+            children += expand(node, s);
+            node = select(node);
+            play(s, node.move, node.color);
+            if (node.move > 0 && !amaf[node.move]) amaf[node.move] = node.color;
+            path[depth++] = node;
+          }
+          playout(s, amaf);
+          const winner = areaScore(s) - opts.komi > 0 ? BLACK : WHITE;
+          addOwnership(s, own);
+          for (let i = 0; i < depth; i++) {
+            const nd = path[i];
+            nd.v++;
+            nd.N++;
+            if (nd.color === winner) nd.W++;
+            const kids = nd.kids;
+            if (kids) {
+              for (let k = 0; k < kids.length; k++) {
+                const ch = kids[k];
+                if (ch.move > 0 && amaf[ch.move] === ch.color) { ch.rN++; if (ch.color === winner) ch.rW++; }
+              }
+            }
+          }
+        }
+
+        function finish() {
+          let best = root.kids[0];
+          for (const ch of root.kids) if (ch.v > best.v || (ch.v === best.v && ch.W / ch.N > best.W / best.N)) best = ch;
+          // Rough final score from Black's side: who ended up owning each point most of the time.
+          let estimate = -opts.komi;
+          if (games) {
+            for (const p of board.points) {
+              const o = own[p] / games;
+              if (o > 0.2) estimate++; else if (o < -0.2) estimate--;
+            }
+          }
+          onDone({ move: best.move, winrate: best.W / best.N, games, estimate });
+        }
+
+        // Work in 30 ms slices. Yielding through a message channel rather than setTimeout keeps
+        // full speed even when the browser throttles timers (e.g. in a background tab).
+        const channel = new MessageChannel();
+        function step() {
+          if (cancelled) return;
+          const sliceEnd = performance.now() + 30;
+          while (games < opts.games && performance.now() < sliceEnd) { iterate(); games++; }
+          if (games >= opts.games || performance.now() - start >= opts.ms) { channel.port1.close(); finish(); return; }
+          onProgress(games);
+          channel.port2.postMessage(0);
+        }
+        channel.port1.onmessage = step;
+        channel.port2.postMessage(0);
+        return { cancel() { cancelled = true; channel.port1.close(); } };
+      }
+
+      /** Guesses which stones are dead by playing random games on from the final position. */
+      function estimateDead(board, ms) {
+        const s = new Board(board.n), own = new Int32Array(board.w * board.w);
+        const start = performance.now();
+        let runs = 0;
+        while (runs < 64 || (runs < 2000 && performance.now() - start < ms)) {
+          s.copyFrom(board);
+          s.passes = 0;
+          playout(s, null);
+          addOwnership(s, own);
+          runs++;
+        }
+        const dead = new Uint8Array(board.w * board.w), seen = new Uint8Array(board.w * board.w);
+        for (const p of board.points) {
+          const color = board.cells[p];
+          if ((color !== BLACK && color !== WHITE) || seen[p]) continue;
+          const group = groupOf(board, p);
+          let sum = 0;
+          for (const q of group) { seen[q] = 1; sum += own[q]; }
+          const lean = sum / (group.length * runs);   // +1: Black's in every game, -1: White's
+          if ((color === BLACK && lean < 0) || (color === WHITE && lean > 0)) for (const q of group) dead[q] = 1;
+        }
+        return dead;
+      }
+
+      /** Area score: stones on the board plus empty regions bordered by one color only. */
+      function score(board, dead, komi) {
+        const cells = Uint8Array.from(board.cells), off = board.off;
+        let blackStones = 0, whiteStones = 0, blackArea = 0, whiteArea = 0;
+        for (const p of board.points) {
+          if (dead && dead[p]) cells[p] = EMPTY;
+          else if (cells[p] === BLACK) blackStones++;
+          else if (cells[p] === WHITE) whiteStones++;
+        }
+        const owner = new Uint8Array(cells.length), seen = new Uint8Array(cells.length);
+        for (const p of board.points) {
+          if (cells[p] !== EMPTY || seen[p]) continue;
+          const region = [p];
+          seen[p] = 1;
+          let black = false, white = false;
+          for (let i = 0; i < region.length; i++) {
+            for (let k = 0; k < 4; k++) {
+              const r = region[i] + off[k], v = cells[r];
+              if (v === EMPTY) { if (!seen[r]) { seen[r] = 1; region.push(r); } }
+              else if (v === BLACK) black = true;
+              else if (v === WHITE) white = true;
+            }
+          }
+          const who = black && !white ? BLACK : white && !black ? WHITE : EMPTY;
+          for (const q of region) owner[q] = who;
+          if (who === BLACK) blackArea += region.length;
+          else if (who === WHITE) whiteArea += region.length;
+        }
+        const black = blackStones + blackArea, white = whiteStones + whiteArea + komi;
+        return { black, white, blackStones, whiteStones, blackArea, whiteArea, komi, owner,
+                 winner: black > white ? BLACK : WHITE, margin: Math.abs(black - white) };
+      }
+
+      /** Legal moves that don't fill one of our own eyes. */
+      function sensibleMoves(board, color) {
+        const out = [];
+        for (const p of board.points) if (board.cells[p] === EMPTY && !isEye(board, p, color) && isLegal(board, p, color)) out.push(p);
+        return out;
+      }
+
+      return { EMPTY, BLACK, WHITE, PASS, LETTERS, Board, isLegal, illegalReason, play, groupOf,
+               think, estimateDead, score, sensibleMoves };
+    })();
+  </script>
+
+  <script>
+    /* ---------- The page: board, scoreboard, move list and controls ---------- */
+    (() => {
+      'use strict';
+      const G = GoCore;
+      const { BLACK, WHITE, PASS } = G;
+      const KOMI = 7.5;
+      const CELL = 40, MARGIN = 32;   // SVG units
+
+      // How hard the computer tries: random games played per move, and a time limit.
+      const LEVELS = {
+        1: { games: 300,   ms: 1500,  text: '<b>Beginner:</b> plays out 300 random games per move.' },
+        2: { games: 1500,  ms: 2500,  text: '<b>Easy:</b> plays out 1,500 random games per move.' },
+        3: { games: 5000,  ms: 4000,  text: '<b>Medium:</b> plays out up to 5,000 games per move (at most 4 seconds).' },
+        4: { games: 15000, ms: 6000,  text: '<b>Hard:</b> plays out up to 15,000 games per move (at most 6 seconds).' },
+        5: { games: 50000, ms: 10000, text: '<b>Expert:</b> plays out up to 50,000 games per move (at most 10 seconds).' },
+      };
+      const STARS = {
+        9: [[2, 2], [2, 6], [6, 2], [6, 6], [4, 4]],
+        13: [[3, 3], [3, 9], [9, 3], [9, 9], [6, 6]],
+        19: [3, 9, 15].flatMap(r => [3, 9, 15].map(c => [r, c])),
+      };
+
+      const $ = id => document.getElementById(id);
+      const ui = {
+        svg: $('goban'), status: $('status'), progress: $('progress'), captures: $('captures'), tally: $('tally'),
+        title: $('gameTitle'), pill: $('sidePill'), lastResult: $('lastResult'),
+        accept: $('acceptBtn'), resume: $('resumeBtn'), next: $('nextBtn'), pass: $('passBtn'), resign: $('resignBtn'), reset: $('resetBtn'),
+        levelDesc: $('levelDesc'), slider: $('randomPct'), sliderOut: $('randomOut'), sizeNote: $('sizeNote'),
+        moves: $('moves'), movesEmpty: $('movesEmpty'),
+        count: { you: $('scoreYou'), cpu: $('scoreCpu') },
+      };
+
+      const score = { you: 0, cpu: 0 };
+      let game = 0, size = 9, nextSize = 9, level = 2;
+      let youColor = BLACK, cpuColor = WHITE;
+      let board = new G.Board(9);
+      let record = [];         // { who: 'you' | 'cpu', p, color, kind: 'best' | 'random', games, name }
+      let phase = 'play';      // 'play' | 'counting' | 'scoring' | 'over'
+      let result = null;       // { winner: 'you' | 'cpu', text, how: 'score' | 'resigned' | 'cpu-resigned' }
+      let dead = null, tally = null;
+      let thinking = false, search = null, request = 0;
+      let note = '', noteTimer = null;
+      let fresh = 0, hintPoint = 0, cursor = 0, keyboard = false;
+      let layers = {};
+
+      const yourTurn = () => phase === 'play' && !thinking && board.toMove === youColor;
+      const xy = p => [MARGIN + board.col(p) * CELL, MARGIN + board.row(p) * CELL];
+      const colorName = c => (c === BLACK ? 'Black' : 'White');
+
+      function startGame(n) {
+        cancelThinking();
+        game = n;
+        size = nextSize;
+        youColor = n % 2 === 1 ? BLACK : WHITE;   // you play Black (and move first) in odd-numbered games
+        cpuColor = 3 - youColor;
+        board = new G.Board(size);
+        record = [];
+        phase = 'play';
+        result = null;
+        dead = tally = null;
+        note = '';
+        fresh = hintPoint = 0;
+        cursor = board.point(size >> 1, size >> 1);
+        ui.sizeNote.textContent = size === 9 ? '9 × 9 is quickest, and where the computer plays best.'
+                                             : `${size} × ${size}: longer games; the computer is weaker on bigger boards.`;
+        drawGrid();
+        render();
+        if (board.toMove === cpuColor) computerTurn();
+      }
+
+      // ----- The fixed parts of the board: wood, lines, star points and coordinates.
+      function drawGrid() {
+        const n = size, S = MARGIN * 2 + (n - 1) * CELL, end = MARGIN + (n - 1) * CELL;
+        let lines = '';
+        for (let i = 0; i < n; i++) {
+          const at = MARGIN + i * CELL;
+          lines += `M${MARGIN} ${at}H${end}M${at} ${MARGIN}V${end}`;
+        }
+        const stars = STARS[n].map(([r, c]) => `<circle class="star" cx="${MARGIN + c * CELL}" cy="${MARGIN + r * CELL}" r="3.6"/>`).join('');
+        let coords = '';
+        for (let i = 0; i < n; i++) {
+          const at = MARGIN + i * CELL;
+          coords += `<text class="coord" x="${at}" y="${MARGIN / 2}">${G.LETTERS[i]}</text>`
+                  + `<text class="coord" x="${at}" y="${S - MARGIN / 2}">${G.LETTERS[i]}</text>`
+                  + `<text class="coord" x="${MARGIN / 2}" y="${at}">${n - i}</text>`
+                  + `<text class="coord" x="${S - MARGIN / 2}" y="${at}">${n - i}</text>`;
+        }
+        ui.svg.setAttribute('viewBox', `0 0 ${S} ${S}`);
+        ui.svg.innerHTML = `
+          <defs>
+            <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#e8c780"/><stop offset="1" stop-color="#d8ab5a"/>
+            </linearGradient>
+            <radialGradient id="stoneB" cx="0.35" cy="0.3" r="0.75">
+              <stop offset="0" stop-color="#6a6a6a"/><stop offset="0.35" stop-color="#2a2a2a"/><stop offset="1" stop-color="#050505"/>
+            </radialGradient>
+            <radialGradient id="stoneW" cx="0.35" cy="0.3" r="0.8">
+              <stop offset="0" stop-color="#ffffff"/><stop offset="0.6" stop-color="#ececec"/><stop offset="1" stop-color="#c4c4c4"/>
+            </radialGradient>
+            <filter id="shadow" x="-20%" y="-20%" width="150%" height="150%">
+              <feDropShadow dx="1.2" dy="1.8" stdDeviation="1.2" flood-color="#000" flood-opacity="0.35"/>
+            </filter>
+          </defs>
+          <rect class="wood" x="0" y="0" width="${S}" height="${S}" rx="6"/>
+          <path class="lines" d="${lines}"/>
+          ${stars}${coords}
+          <g id="layerStones" filter="url(#shadow)"></g>
+          <g id="layerTerritory"></g>
+          <g id="layerMarks"></g>
+          <circle id="ghost" class="ghost" r="19" visibility="hidden"/>`;
+        layers = { stones: $('layerStones'), territory: $('layerTerritory'), marks: $('layerMarks'), ghost: $('ghost') };
+      }
+
+      // ----- Your moves
+      function pointAt(e) {
+        const r = ui.svg.getBoundingClientRect(), S = MARGIN * 2 + (size - 1) * CELL;
+        const x = (e.clientX - r.left) / r.width * S, y = (e.clientY - r.top) / r.height * S;
+        const col = Math.round((x - MARGIN) / CELL), row = Math.round((y - MARGIN) / CELL);
+        return row < 0 || col < 0 || row >= size || col >= size ? 0 : board.point(row, col);
+      }
+
+      function activate(p) {
+        if (phase === 'scoring') { toggleDead(p); return; }
+        if (!yourTurn()) return;
+        const why = G.illegalReason(board, p, youColor);
+        if (why === 'occupied') return;
+        if (why === 'ko') { flash("Ko: you can't take back straight away. Play somewhere else first."); return; }
+        if (why === 'suicide') { flash("You can't play there: your stones would have no liberties."); return; }
+        playMove(p, 'you', null, null);
+      }
+
+      ui.svg.addEventListener('click', e => { const p = pointAt(e); if (p) activate(p); });
+      ui.svg.addEventListener('pointermove', e => {
+        if (e.pointerType === 'touch') return;
+        keyboard = false;
+        const p = pointAt(e);
+        const show = p && yourTurn() && G.isLegal(board, p, youColor);
+        layers.ghost.setAttribute('visibility', show ? 'visible' : 'hidden');
+        if (show) {
+          const [x, y] = xy(p);
+          layers.ghost.setAttribute('cx', x);
+          layers.ghost.setAttribute('cy', y);
+          layers.ghost.setAttribute('class', 'ghost st ' + (youColor === BLACK ? 'b' : 'w'));
+        }
+        ui.svg.classList.toggle('clickable', !!show || (phase === 'scoring' && p && board.cells[p] !== G.EMPTY));
+      });
+      ui.svg.addEventListener('pointerleave', () => layers.ghost.setAttribute('visibility', 'hidden'));
+
+      // Keyboard: arrows move a cursor over the points, Enter or Space plays there.
+      ui.svg.addEventListener('keydown', e => {
+        const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+        if (step) {
+          e.preventDefault();
+          keyboard = true;
+          const row = Math.min(size - 1, Math.max(0, board.row(cursor) + step[0]));
+          const col = Math.min(size - 1, Math.max(0, board.col(cursor) + step[1]));
+          cursor = board.point(row, col);
+          renderMarks();
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          keyboard = true;
+          activate(cursor);
+        }
+      });
+      ui.svg.addEventListener('blur', () => { keyboard = false; renderMarks(); });
+
+      function flash(text) {
+        note = text;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => { note = ''; renderStatus(); }, 2600);
+        renderStatus();
+      }
+
+      // ----- Playing moves
+      function playMove(p, who, kind, games) {
+        const color = board.toMove;
+        G.play(board, p, color);
+        record.push({ who, p, color, kind, games, name: board.name(p) });
+        if (p !== PASS) fresh = p;
+        note = '';
+        layers.ghost.setAttribute('visibility', 'hidden');
+        if (board.passes >= 2) { beginCounting(); return; }
+        render();
+        if (board.toMove === cpuColor) computerTurn();
+      }
+
+      function computerTurn() {
+        thinking = true;
+        const id = ++request;
+        render();
+        setTimeout(() => {
+          if (id !== request) return;
+          if (Math.random() * 100 < Number(ui.slider.value)) {
+            const options = G.sensibleMoves(board, cpuColor);
+            const p = options.length ? options[Math.floor(Math.random() * options.length)] : PASS;
+            setTimeout(() => { if (id === request) { thinking = false; playMove(p, 'cpu', 'random', null); } }, 250);
+            return;
+          }
+          const lv = LEVELS[level];
+          search = G.think(board, { games: lv.games, ms: lv.ms, komi: KOMI },
+            games => { if (id === request) ui.progress.textContent = `${games.toLocaleString()} games played out`; },
+            res => {
+              search = null;
+              if (id !== request) return;
+              thinking = false;
+              const move = decide(res);
+              if (move === 'resign') { finish('you', `${youColor === BLACK ? 'B' : 'W'}+R`, 'cpu-resigned'); return; }
+              playMove(move, 'cpu', 'best', res.games);
+            });
+        }, 200);
+      }
+
+      // Passing and resigning on top of the search's choice.
+      function decide(res) {
+        const ahead = cpuColor === BLACK ? res.estimate > 0 : res.estimate < 0;
+        if (board.last === PASS) {   // you passed: pass back if winning, if hopeless, or if nothing is left to do
+          return ahead || res.winrate < 0.15 || res.move === PASS ? PASS : res.move;
+        }
+        if (res.games >= 1000 && res.winrate < 0.03 && board.moves > size * size * 0.6) return 'resign';
+        return res.move;
+      }
+
+      function cancelThinking() {
+        request++;
+        if (search) { search.cancel(); search = null; }
+        thinking = false;
+        ui.progress.textContent = '';
+      }
+
+      // ----- End of the game: count, let you correct dead stones, then accept.
+      function beginCounting() {
+        phase = 'counting';
+        render();
+        setTimeout(() => {
+          if (phase !== 'counting') return;
+          dead = G.estimateDead(board, size === 19 ? 900 : 600);
+          tally = G.score(board, dead, KOMI);
+          phase = 'scoring';
+          render();
+        }, 40);
+      }
+
+      function toggleDead(p) {
+        if (!p || board.cells[p] === G.EMPTY) return;
+        const group = G.groupOf(board, p), mark = dead[p] ? 0 : 1;
+        for (const q of group) dead[q] = mark;
+        tally = G.score(board, dead, KOMI);
+        render();
+      }
+
+      function finish(winner, text, how) {
+        cancelThinking();
+        phase = 'over';
+        result = { winner, text, how };
+        score[winner]++;
+        bump(ui.count[winner]);
+        ui.lastResult.textContent = text;
+        render();
+        if (ui.svg === document.activeElement) ui.next.focus();
+      }
+
+      // ----- Drawing
+      function render() {
+        for (const k in score) ui.count[k].textContent = score[k];
+        ui.title.textContent = `Game ${game}`;
+        ui.pill.textContent = youColor === BLACK ? 'You play Black' : 'You play White';
+        ui.pill.className = 'pill ' + (youColor === BLACK ? 'you' : 'cpu');
+
+        const showCount = phase === 'scoring' || (phase === 'over' && result.how === 'score');
+        let stones = '';
+        for (const p of board.points) {
+          const v = board.cells[p];
+          if (v !== BLACK && v !== WHITE) continue;
+          const [x, y] = xy(p);
+          let cls = 'st ' + (v === BLACK ? 'b' : 'w');
+          if (showCount && dead && dead[p]) cls += ' dead';
+          if (p === fresh) cls += ' fresh';
+          stones += `<circle class="${cls}" cx="${x}" cy="${y}" r="19"/>`;
+        }
+        layers.stones.innerHTML = stones;
+        fresh = 0;   // animate a new stone once only
+
+        let territory = '';
+        if (showCount && tally) {
+          for (const p of board.points) {
+            const who = tally.owner[p];
+            if (!who) continue;
+            const [x, y] = xy(p);
+            territory += `<rect class="terr ${who === BLACK ? 'b' : 'w'}" x="${x - 7}" y="${y - 7}" width="14" height="14"/>`;
+          }
+        }
+        layers.territory.innerHTML = territory;
+        renderMarks();
+
+        ui.captures.textContent = `Stones captured: you ${board.captures[youColor]}, computer ${board.captures[cpuColor]}`;
+        renderStatus();
+        renderTally(showCount);
+        renderMoves();
+
+        const scoring = phase === 'scoring';
+        ui.pass.hidden = ui.resign.hidden = phase !== 'play';
+        ui.pass.disabled = !yourTurn();
+        ui.accept.hidden = ui.resume.hidden = !scoring;
+        ui.next.hidden = phase !== 'over';
+        if (phase === 'over') {
+          const n = game + 1;
+          ui.next.textContent = `Play game ${n} (you play ${n % 2 === 1 ? 'Black' : 'White'})`;
+        }
+      }
+
+      // Last-move marker, the stone hovered in the move list, and the keyboard cursor.
+      function renderMarks() {
+        let marks = '';
+        if (phase === 'play' && board.last > 0 && board.cells[board.last]) {
+          const [x, y] = xy(board.last);
+          marks += `<circle class="last" cx="${x}" cy="${y}" r="7" stroke="${board.cells[board.last] === BLACK ? '#fff' : '#111'}"/>`;
+        }
+        if (hintPoint && board.cells[hintPoint]) {
+          const [x, y] = xy(hintPoint);
+          marks += `<circle class="hint" cx="${x}" cy="${y}" r="22"/>`;
+        }
+        if (keyboard && document.activeElement === ui.svg) {
+          const [x, y] = xy(cursor);
+          marks += `<rect class="cursor" x="${x - 20}" y="${y - 20}" width="40" height="40" rx="4"/>`;
+        }
+        layers.marks.innerHTML = marks;
+      }
+
+      function renderStatus() {
+        let text, tone = '';
+        const n = game, last = record[record.length - 1];
+        if (note) { text = note; tone = 'note'; }
+        else if (phase === 'over') {
+          if (result.how === 'score') {
+            const margin = tally.margin;
+            text = result.winner === 'you' ? `You win game ${n} by ${margin} points.` : `The computer wins game ${n} by ${margin} points.`;
+          } else if (result.how === 'resigned') text = `You resigned game ${n}.`;
+          else text = `The computer resigned game ${n}. You win!`;
+          tone = result.winner;
+        } else if (phase === 'counting') text = 'Both players passed. Counting…';
+        else if (phase === 'scoring') {
+          const leader = tally.winner === youColor ? 'you win' : 'the computer wins';
+          text = `Both players passed. As marked, ${leader} by ${tally.margin}. Click a group to mark it dead or alive, then accept.`;
+        } else if (thinking) { text = 'Computer is thinking…'; tone = 'thinking'; }
+        else if (!record.length) text = 'Your move: you play Black, so you go first.';
+        else if (last.who === 'cpu' && last.p === PASS) text = 'The computer passed. Pass too to end the game and count, or keep playing.';
+        else if (last.who === 'cpu') text = `Computer played ${last.name}. Your move.`;
+        else text = 'Your move.';
+        ui.status.textContent = text;
+        ui.status.className = 'status ' + tone;
+        if (!thinking) ui.progress.textContent = '';
+      }
+
+      function renderTally(show) {
+        ui.tally.hidden = !show || !tally;
+        if (ui.tally.hidden) return;
+        const t = tally;
+        const row = (color, who, calc, total) =>
+          `<div class="row${t.winner === color ? ' winner' : ''}"><span class="stone-dot ${color === BLACK ? 'b' : 'w'}"></span>`
+          + `<span><b>${colorName(color)}</b> (${who}) <span class="calc">${calc}</span></span><span class="total">${total}</span></div>`;
+        const whoOf = color => (color === youColor ? 'you' : 'computer');
+        const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+        ui.tally.innerHTML =
+          row(BLACK, whoOf(BLACK), `${count(t.blackStones, 'stone')} + ${count(t.blackArea, 'point')}`, t.black)
+          + row(WHITE, whoOf(WHITE), `${count(t.whiteStones, 'stone')} + ${count(t.whiteArea, 'point')} + ${t.komi} komi`, t.white);
+      }
+
+      function renderMoves() {
+        ui.movesEmpty.hidden = record.length > 0;
+        ui.movesEmpty.textContent = youColor === BLACK ? 'No moves yet. You go first.' : 'No moves yet. The computer goes first.';
+        ui.moves.innerHTML = record.map((m, i) => {
+          const tag = m.who === 'you' ? '<span></span>'
+            : m.kind === 'random' ? '<span class="tag random" title="Picked at random">random</span>'
+            : `<span class="tag best" title="Chosen after playing out ${(m.games || 0).toLocaleString()} games">best</span>`;
+          return `<li class="move ${m.who}" data-p="${m.p}"><span class="mv-n">${i + 1}.</span>`
+            + `<span class="stone-dot ${m.color === BLACK ? 'b' : 'w'}"></span>`
+            + `<span class="mv-at">${m.who === 'you' ? 'You' : 'Computer'} &rarr; <b>${m.name}</b></span>${tag}</li>`;
+        }).join('');
+        ui.moves.scrollTop = ui.moves.scrollHeight;
+      }
+
+      function bump(node) {
+        node.classList.remove('bump');
+        void node.offsetWidth;   // restart the animation
+        node.classList.add('bump');
+      }
+
+      // Hovering a move in the list rings its stone, if it is still on the board.
+      ui.moves.addEventListener('mouseover', e => {
+        const item = e.target.closest('li[data-p]');
+        hintPoint = item ? Math.max(0, Number(item.dataset.p)) : 0;
+        renderMarks();
+      });
+      ui.moves.addEventListener('mouseleave', () => { hintPoint = 0; renderMarks(); });
+
+      // ----- Controls
+      document.querySelectorAll('input[name="level"]').forEach(input => {
+        input.addEventListener('change', () => { level = Number(input.value); showLevel(); });
+        if (input.checked) level = Number(input.value);
+      });
+      function showLevel() { ui.levelDesc.innerHTML = LEVELS[level].text; }
+      showLevel();
+
+      document.querySelectorAll('input[name="size"]').forEach(input => {
+        input.addEventListener('change', () => {
+          nextSize = Number(input.value);
+          const untouched = phase === 'play' && !record.some(m => m.who === 'you');
+          if (untouched) startGame(game);   // nothing played yet: switch now
+          else ui.sizeNote.textContent = `The next game will be ${nextSize} × ${nextSize}.`;
+        });
+      });
+
+      const showPct = () => { ui.sliderOut.textContent = ui.slider.value + '%'; };
+      ui.slider.addEventListener('input', showPct);
+      showPct();
+
+      ui.pass.addEventListener('click', () => { if (yourTurn()) playMove(PASS, 'you', null, null); });
+      ui.accept.addEventListener('click', () => {
+        if (phase !== 'scoring') return;
+        finish(tally.winner === youColor ? 'you' : 'cpu', `${tally.winner === BLACK ? 'B' : 'W'}+${tally.margin}`, 'score');
+      });
+      ui.resume.addEventListener('click', () => {
+        if (phase !== 'scoring') return;
+        phase = 'play';
+        dead = tally = null;
+        board.passes = 0;
+        render();
+        if (board.toMove === cpuColor) computerTurn();
+      });
+      ui.next.addEventListener('click', () => startGame(game + 1));
+
+      // Resign and Reset ask for a second click.
+      function twoStep(button, label, confirmLabel, needsConfirm, action) {
+        let armed = false, timer = null;
+        const disarm = () => { armed = false; clearTimeout(timer); button.textContent = label; button.classList.remove('armed'); };
+        button.addEventListener('click', () => {
+          if (needsConfirm() && !armed) {
+            armed = true;
+            button.textContent = confirmLabel;
+            button.classList.add('armed');
+            timer = setTimeout(disarm, 3000);
+            return;
+          }
+          disarm();
+          action();
+        });
+      }
+      twoStep(ui.resign, 'Resign', 'Click again to resign', () => true, () => {
+        if (phase === 'play') finish('cpu', `${cpuColor === BLACK ? 'B' : 'W'}+R`, 'resigned');
+      });
+      twoStep(ui.reset, 'Reset series', 'Click again to reset', () => game > 1 || record.length > 0, () => {
+        score.you = score.cpu = 0;
+        ui.lastResult.textContent = '–';
+        startGame(1);
+      });
+
+      startGame(1);
+    })();
+  </script>
+</body>
+</html>

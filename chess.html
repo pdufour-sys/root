@@ -1,0 +1,1861 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chess</title>
+
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+
+    <style>
+      :root {
+          --bg: #f4f1e4;
+          --bg-accent: #e8e2c4;
+          --card: #ffffff;
+          --text: #2a2a2a;
+          --muted: #6b6b6b;
+          --heading: #1f3a5f;
+          --link: #1f5fa8;
+          --link-hover: #c0532b;
+          --border: #e2ddc8;
+          --shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+
+          /* Players: you are orange, the computer is blue. */
+          --you: #c0532b;
+          --you-tint: #f8e7de;
+          --cpu: #1f5fa8;
+          --cpu-tint: #e2ecf8;
+          --draw: #857d68;
+          --draw-tint: #efece1;
+
+          --light-square: #f0e8d0;
+          --dark-square: #7f98b4;
+          --frame: #7a5a3d;
+          --random-tint: #f4ebcf;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+          margin: 0;
+          padding: 0;
+          min-height: 100%;
+          font-family: "Inter", Arial, sans-serif;
+          color: var(--text);
+          background: linear-gradient(180deg, var(--bg-accent) 0%, var(--bg) 320px);
+      }
+
+      a { color: var(--link); text-decoration: none; font-weight: 500; }
+      a:hover, a:focus-visible { color: var(--link-hover); text-decoration: underline; }
+
+      .top { max-width: 980px; margin: 0 auto; padding: 18px 16px 0; font-size: 0.9rem; }
+
+      header { text-align: center; padding: 14px 16px 26px; }
+      header h1 {
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: clamp(1.9rem, 4.5vw, 2.6rem);
+          font-weight: 700;
+          letter-spacing: 0.03em;
+          color: var(--heading);
+          margin: 0;
+      }
+      header .sub { margin: 8px 0 0; color: var(--muted); }
+      header .rule { width: 64px; height: 4px; margin: 16px auto 0; border-radius: 2px; background: var(--link-hover); }
+
+      main { max-width: 980px; margin: 0 auto; padding: 0 16px 64px; }
+
+      /* ---------- Scoreboard ---------- */
+      .scoreboard {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+          margin-bottom: 20px;
+      }
+      .tile {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-top: 4px solid var(--c);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 10px 8px 12px;
+          text-align: center;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: space-between;
+      }
+      .tile.you { --c: var(--you); }
+      .tile.cpu { --c: var(--cpu); }
+      .tile.draw { --c: var(--draw); }
+      .tile .label {
+          display: block;
+          font-size: 0.78rem;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          color: var(--muted);
+      }
+      .tile .count {
+          display: inline-block;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 2.2rem;
+          font-weight: 700;
+          line-height: 1.15;
+          color: var(--c);
+          font-variant-numeric: tabular-nums;
+      }
+      .tile .count.bump { animation: bump 0.5s ease; }
+      @keyframes bump { 35% { transform: scale(1.3); } }
+      @media (max-width: 420px) {
+          .tile .label { font-size: 0.72rem; letter-spacing: 0.03em; }
+      }
+
+      /* ---------- Layout ---------- */
+      .layout {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 340px;
+          gap: 20px;
+          align-items: start;
+      }
+      .side { display: grid; gap: 20px; }
+      @media (max-width: 860px) {
+          .layout { grid-template-columns: minmax(0, 1fr); }
+      }
+
+      .card {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 20px 22px;
+      }
+      .card h2, .card h3 { font-family: "Space Grotesk", Arial, sans-serif; color: var(--heading); margin: 0; }
+      .card h2 { font-size: 1.35rem; }
+      .card h3 {
+          font-size: 1.05rem;
+          margin-bottom: 12px;
+          padding-bottom: 8px;
+          border-bottom: 2px solid var(--border);
+      }
+      @media (max-width: 520px) {
+          .card { padding: 16px 12px; }
+      }
+
+      .play-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 10px;
+      }
+      .pill {
+          font-size: 0.8rem;
+          font-weight: 600;
+          padding: 4px 11px;
+          border-radius: 999px;
+          color: var(--c);
+          background: var(--t);
+      }
+      .pill.you { --c: var(--you); --t: var(--you-tint); }
+      .pill.cpu { --c: var(--cpu); --t: var(--cpu-tint); }
+
+      /* ---------- Board ---------- */
+      .board-area { container-type: inline-size; display: flex; justify-content: center; }
+      .chess {
+          --sq: min(62px, calc((100vw - 120px) / 8));
+          --pad: 6px;
+          display: grid;
+          grid-template-columns: 16px auto;
+          grid-template-areas: ". top" "ranks frame" ". files" ". bottom";
+          column-gap: 6px;
+          margin-right: 22px; /* balances the rank labels so the board itself sits centered */
+      }
+      @supports (width: 1cqw) {
+          .chess { --sq: min(62px, calc((100cqw - 56px) / 8)); }
+      }
+
+      .player {
+          grid-area: top;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          min-height: 32px;
+          padding: 0 2px 6px;
+      }
+      .player.lower { grid-area: bottom; padding: 4px 2px 0; }
+      .player .who {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          font-size: 0.9rem;
+          font-weight: 600;
+          color: var(--heading);
+          white-space: nowrap;
+      }
+      .player .who::before {
+          content: "";
+          width: 12px;
+          height: 12px;
+          border-radius: 50%;
+          border: 1.5px solid #333;
+          background: var(--piece, #fff);
+      }
+      .player .who.black { --piece: #1e242b; }
+      .caps { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+      .caps .pc { font-size: 1.2rem; margin-left: -2px; }
+      .caps .pc.w { -webkit-text-stroke-width: 1px; }
+      .caps .adv { margin-left: 6px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+
+      .ranks {
+          grid-area: ranks;
+          display: grid;
+          grid-template-rows: repeat(8, var(--sq));
+          padding: var(--pad) 0;
+      }
+      .files {
+          grid-area: files;
+          display: grid;
+          grid-template-columns: repeat(8, var(--sq));
+          padding: 4px var(--pad) 0;
+      }
+      .ranks span, .files span {
+          display: grid;
+          place-items: center;
+          font-size: 0.78rem;
+          font-weight: 600;
+          color: var(--muted);
+      }
+
+      .frame {
+          grid-area: frame;
+          position: relative;
+          padding: var(--pad);
+          border-radius: 6px;
+          background: var(--frame);
+          box-shadow: 0 8px 20px rgba(70, 45, 20, 0.28);
+      }
+      .board {
+          display: grid;
+          grid-template-columns: repeat(8, var(--sq));
+          grid-template-rows: repeat(8, var(--sq));
+          touch-action: manipulation;
+          -webkit-user-select: none;
+          user-select: none;
+      }
+      .sq {
+          position: relative;
+          display: grid;
+          place-items: center;
+          margin: 0;
+          padding: 0;
+          border: 0;
+          font: inherit;
+          cursor: default;
+          -webkit-tap-highlight-color: transparent;
+      }
+      .sq.light { background-color: var(--light-square); }
+      .sq.dark { background-color: var(--dark-square); }
+      .sq.light.last { background-color: #f2de8b; }
+      .sq.dark.last { background-color: #b8b47c; }
+      .sq.sel { box-shadow: inset 0 0 0 3px var(--you); }
+      .sq.hint { box-shadow: inset 0 0 0 3px var(--heading); }
+      .sq.check {
+          background-image: radial-gradient(circle, rgba(214, 40, 30, 0.95) 0, rgba(214, 40, 30, 0.55) 38%, rgba(214, 40, 30, 0) 72%);
+      }
+      .sq.target::after {
+          content: "";
+          position: absolute;
+          width: 30%;
+          height: 30%;
+          border-radius: 50%;
+          background: rgba(31, 58, 95, 0.38);
+          pointer-events: none;
+      }
+      .sq.target.cap::after {
+          width: 88%;
+          height: 88%;
+          background: none;
+          border: calc(var(--sq) * 0.07) solid rgba(31, 58, 95, 0.4);
+      }
+      .board.your-turn .sq.mine, .board.your-turn .sq.target { cursor: pointer; }
+      .sq:focus-visible { outline: 3px solid var(--link); outline-offset: -3px; z-index: 1; }
+      .sq.lifted .pc { opacity: 0.3; }
+
+      /* Pieces are Unicode chess symbols: the solid shapes for both sides, colored with CSS. */
+      .pc {
+          font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", "Apple Symbols", sans-serif;
+          line-height: 1;
+          pointer-events: none;
+      }
+      .board .pc { font-size: calc(var(--sq) * 0.8); }
+      .pc.w {
+          color: #fffdf7;
+          -webkit-text-stroke: 1.5px #262626;
+          paint-order: stroke fill;
+          text-shadow: 0 2px 3px rgba(0, 0, 0, 0.25);
+      }
+      .pc.b { color: #1e242b; text-shadow: 0 2px 3px rgba(0, 0, 0, 0.25); }
+      .pc.moving { position: relative; z-index: 3; }
+      .pc.drag {
+          position: absolute;
+          z-index: 10;
+          font-size: calc(var(--sq) * 0.9);
+          transform: translate(-50%, -52%);
+      }
+
+      /* Promotion picker, laid over the board */
+      .promo {
+          position: absolute;
+          inset: 0;
+          z-index: 20;
+          display: grid;
+          place-items: center;
+          border-radius: 6px;
+          background: rgba(20, 25, 35, 0.45);
+      }
+      .promo[hidden] { display: none; }
+      .promo .choices {
+          display: flex;
+          gap: 6px;
+          padding: 10px;
+          border-radius: 10px;
+          background: var(--card);
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+      }
+      .promo .choices button {
+          display: grid;
+          place-items: center;
+          width: calc(var(--sq) * 1.05);
+          height: calc(var(--sq) * 1.05);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+          background: var(--light-square);
+          cursor: pointer;
+      }
+      .promo .choices button:hover, .promo .choices button:focus-visible { background: #f2de8b; outline: none; }
+      .promo .choices .pc { font-size: calc(var(--sq) * 0.8); }
+
+      .status {
+          min-height: 1.5em;
+          margin: 16px 0 0;
+          text-align: center;
+          font-size: 1.05rem;
+          font-weight: 600;
+          color: var(--heading);
+      }
+      .status.you { color: var(--you); }
+      .status.cpu { color: var(--cpu); }
+      .status.draw { color: var(--draw); }
+      .status.thinking { color: var(--cpu); animation: pulse 0.9s ease-in-out infinite alternate; }
+      @keyframes pulse { from { opacity: 1; } to { opacity: 0.45; } }
+
+      .actions {
+          display: flex;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-top: 14px;
+      }
+      .btn {
+          font: inherit;
+          font-weight: 600;
+          font-size: 0.95rem;
+          padding: 9px 16px;
+          border-radius: 8px;
+          border: 1px solid transparent;
+          cursor: pointer;
+          transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+      }
+      .btn[hidden] { display: none; }
+      .btn:disabled { opacity: 0.45; cursor: default; }
+      .btn:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+      .btn.primary { background: var(--heading); color: #fff; }
+      .btn.primary:hover { background: #2b4f7e; }
+      .btn.quiet { background: transparent; color: var(--muted); border-color: var(--border); }
+      .btn.quiet:hover:not(:disabled) { color: var(--text); border-color: #cbc3a6; }
+      .btn.quiet.armed { background: var(--you); border-color: var(--you); color: #fff; }
+
+      /* ---------- Difficulty ---------- */
+      .field-label { display: block; font-size: 0.9rem; font-weight: 500; margin-bottom: 6px; }
+      .field-label.spaced { margin-top: 18px; }
+      .seg {
+          display: grid;
+          grid-template-columns: repeat(5, 1fr);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+          overflow: hidden;
+      }
+      .seg input { position: absolute; opacity: 0; pointer-events: none; }
+      .seg label {
+          padding: 7px 0;
+          text-align: center;
+          font-weight: 600;
+          color: var(--muted);
+          border-left: 1px solid var(--border);
+          cursor: pointer;
+          transition: background-color 0.15s, color 0.15s;
+      }
+      .seg label:first-of-type { border-left: 0; }
+      .seg label:hover { background: #f7f4ea; }
+      .seg input:checked + label { background: var(--heading); color: #fff; }
+      .seg input:focus-visible + label { outline: 3px solid var(--link); outline-offset: -3px; }
+      .level-desc { margin: 8px 0 0; font-size: 0.86rem; min-height: 1.3em; }
+      .level-desc b { color: var(--heading); }
+
+      .slider-row { display: flex; align-items: center; gap: 12px; }
+      .slider-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--heading); cursor: pointer; }
+      .slider-row output {
+          min-width: 3.3em;
+          text-align: right;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 1.35rem;
+          font-weight: 700;
+          color: var(--heading);
+          font-variant-numeric: tabular-nums;
+      }
+      .hint { margin: 10px 0 0; font-size: 0.84rem; line-height: 1.45; color: var(--muted); }
+
+      /* ---------- Move list ---------- */
+      .moves-empty { margin: 0; font-size: 0.9rem; color: var(--muted); }
+      .moves-empty[hidden], .moves-wrap[hidden], .legend[hidden] { display: none; }
+      .moves-wrap { max-height: 380px; overflow-y: auto; }
+      table.moves {
+          width: 100%;
+          border-collapse: separate;
+          border-spacing: 2px;
+          font-size: 0.92rem;
+          font-variant-numeric: tabular-nums;
+      }
+      .moves th {
+          padding: 0 6px 4px;
+          text-align: left;
+          font-size: 0.72rem;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          color: var(--muted);
+      }
+      .moves td { padding: 3px 6px; border-radius: 4px; }
+      .moves td.no { width: 2.4em; padding-right: 4px; text-align: right; font-size: 0.8rem; color: var(--muted); }
+      .moves td.you { color: var(--you); font-weight: 600; }
+      .moves td.cpu { color: var(--cpu); font-weight: 600; }
+      .moves td.random { background: var(--random-tint); }
+      .moves td.latest { box-shadow: inset 0 0 0 1.5px currentColor; }
+      .legend { margin: 10px 0 0; font-size: 0.8rem; color: var(--muted); }
+      .swatch {
+          display: inline-block;
+          width: 0.9em;
+          height: 0.9em;
+          margin-right: 6px;
+          border-radius: 3px;
+          background: var(--random-tint);
+          vertical-align: -0.1em;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+          .tile .count.bump, .status.thinking { animation: none; }
+      }
+    </style>
+</head>
+<body>
+  <nav class="top"><a href="index.html">&larr; PDUFOUR's AI ROOT</a></nav>
+
+  <header>
+    <h1>Chess</h1>
+    <p class="sub">You against the computer: a series of games, taking turns to play White.</p>
+    <div class="rule"></div>
+  </header>
+
+  <main>
+    <section class="scoreboard" aria-label="Score">
+      <div class="tile you"><span class="label">You</span><span class="count" id="scoreYou">0</span></div>
+      <div class="tile draw"><span class="label">Draws</span><span class="count" id="scoreDraw">0</span></div>
+      <div class="tile cpu"><span class="label">Computer</span><span class="count" id="scoreCpu">0</span></div>
+    </section>
+
+    <div class="layout">
+      <section class="card play" aria-labelledby="gameTitle">
+        <div class="play-head">
+          <h2 id="gameTitle">Game 1</h2>
+          <span class="pill you" id="sidePill">You play White</span>
+        </div>
+
+        <div class="board-area">
+          <div class="chess">
+            <div class="player upper"><span class="who" id="topWho">Computer</span><span class="caps" id="capsTop"></span></div>
+            <div class="ranks" id="ranks" aria-hidden="true"></div>
+            <div class="frame" id="frame">
+              <div class="board" id="board" role="group" aria-label="Chess board"></div>
+              <div class="promo" id="promo" role="dialog" aria-label="Promote your pawn" hidden></div>
+            </div>
+            <div class="files" id="files" aria-hidden="true"></div>
+            <div class="player lower"><span class="who" id="bottomWho">You</span><span class="caps" id="capsBottom"></span></div>
+          </div>
+        </div>
+
+        <p class="status" id="status" role="status"></p>
+
+        <div class="actions">
+          <button type="button" class="btn primary" id="nextBtn" hidden>Next game</button>
+          <button type="button" class="btn quiet" id="undoBtn">Take back</button>
+          <button type="button" class="btn quiet" id="resignBtn">Resign</button>
+          <button type="button" class="btn quiet" id="resetBtn">Reset series</button>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card">
+          <h3>Difficulty</h3>
+          <div class="field-label" id="levelLabel">Computer strength</div>
+          <div class="seg" role="radiogroup" aria-labelledby="levelLabel">
+            <input type="radio" name="level" id="lv1" value="1"><label for="lv1">1</label>
+            <input type="radio" name="level" id="lv2" value="2" checked><label for="lv2">2</label>
+            <input type="radio" name="level" id="lv3" value="3"><label for="lv3">3</label>
+            <input type="radio" name="level" id="lv4" value="4"><label for="lv4">4</label>
+            <input type="radio" name="level" id="lv5" value="5"><label for="lv5">5</label>
+          </div>
+          <p class="level-desc" id="levelDesc"></p>
+
+          <label for="randomPct" class="field-label spaced">Chance each computer move is random</label>
+          <div class="slider-row">
+            <input type="range" id="randomPct" min="0" max="100" step="1" value="0" autocomplete="off">
+            <output id="randomOut" for="randomPct">0%</output>
+          </div>
+          <p class="hint">Strength sets how far ahead the computer looks. Random moves make any strength more erratic and easier to beat. Changes apply from the computer's next move.</p>
+        </section>
+
+        <section class="card">
+          <h3>Moves this game</h3>
+          <p class="moves-empty" id="movesEmpty"></p>
+          <div class="moves-wrap" id="movesWrap">
+            <table class="moves">
+              <thead><tr><th></th><th>White</th><th>Black</th></tr></thead>
+              <tbody id="moves"></tbody>
+            </table>
+          </div>
+          <p class="legend" id="legend" hidden><span class="swatch"></span>Shaded moves were picked at random.</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    /* ---------- Chess rules and the computer player (no page code here) ----------
+       Written as one self-contained function so the same code can also run in a
+       background worker, which keeps the page responsive while the computer thinks. */
+    function chessCore() {
+      'use strict';
+
+      const WHITE = 0, BLACK = 8;
+      const PAWN = 1, KNIGHT = 2, BISHOP = 3, ROOK = 4, QUEEN = 5, KING = 6;
+      const CAPTURE = 1, DOUBLE = 2, EN_PASSANT = 4, CASTLE = 8;   // move flags
+
+      const KNIGHT_STEPS = [-33, -31, -18, -14, 14, 18, 31, 33];
+      const BISHOP_STEPS = [-17, -15, 15, 17];
+      const ROOK_STEPS = [-16, -1, 1, 16];
+      const KING_STEPS = [-17, -16, -15, -1, 1, 15, 16, 17];
+
+      const VALUE = [0, 100, 320, 330, 500, 900, 0];
+      const PHASE = [0, 0, 1, 1, 2, 4, 0];
+      const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+      // Squares use the 0x88 layout, rank * 16 + file: a1 = 0, h1 = 7, a8 = 0x70.
+      // A piece is its color (WHITE or BLACK) plus its type.
+      const squareName = sq => 'abcdefgh'[sq & 7] + ((sq >> 4) + 1);
+      const parseSquare = s => (s.charCodeAt(0) - 97) + ((s.charCodeAt(1) - 49) << 4);
+
+      // A move packs from, to, promotion piece and flags into one integer.
+      const encode = (from, to, promo, flags) => from | (to << 7) | (promo << 14) | (flags << 17);
+      const toUci = m => squareName(m & 127) + squareName((m >> 7) & 127) + ' pnbrqk'.charAt((m >> 14) & 7).trim();
+
+      // Castling rights (1 = white king side, 2 = white queen side, 4/8 = black) that
+      // survive a move touching each square.
+      const CASTLE_KEEP = new Uint8Array(128).fill(15);
+      CASTLE_KEEP[0x04] = 12; CASTLE_KEEP[0x00] = 13; CASTLE_KEEP[0x07] = 14;
+      CASTLE_KEEP[0x74] = 3;  CASTLE_KEEP[0x70] = 7;  CASTLE_KEEP[0x77] = 11;
+
+      // Zobrist keys: two 32-bit halves identify a position for repetition and the hash table.
+      let seed = 0x6d2b79f5;
+      const rand32 = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed | 0; };
+      const randomTable = n => { const t = new Int32Array(n); for (let i = 0; i < n; i++) t[i] = rand32(); return t; };
+      const Z_LO = randomTable(15 * 128), Z_HI = randomTable(15 * 128);
+      const ZC_LO = randomTable(16), ZC_HI = randomTable(16);
+      const ZE_LO = randomTable(8), ZE_HI = randomTable(8);
+      const ZS_LO = rand32(), ZS_HI = rand32();
+
+      // Piece-square tables from White's side, rank 8 first (the widely used "simplified
+      // evaluation function" values).
+      const PST = [];
+      PST[PAWN] = [
+          0,  0,  0,  0,  0,  0,  0,  0,
+         50, 50, 50, 50, 50, 50, 50, 50,
+         10, 10, 20, 30, 30, 20, 10, 10,
+          5,  5, 10, 25, 25, 10,  5,  5,
+          0,  0,  0, 20, 20,  0,  0,  0,
+          5, -5,-10,  0,  0,-10, -5,  5,
+          5, 10, 10,-20,-20, 10, 10,  5,
+          0,  0,  0,  0,  0,  0,  0,  0];
+      PST[KNIGHT] = [
+        -50,-40,-30,-30,-30,-30,-40,-50,
+        -40,-20,  0,  0,  0,  0,-20,-40,
+        -30,  0, 10, 15, 15, 10,  0,-30,
+        -30,  5, 15, 20, 20, 15,  5,-30,
+        -30,  0, 15, 20, 20, 15,  0,-30,
+        -30,  5, 10, 15, 15, 10,  5,-30,
+        -40,-20,  0,  5,  5,  0,-20,-40,
+        -50,-40,-30,-30,-30,-30,-40,-50];
+      PST[BISHOP] = [
+        -20,-10,-10,-10,-10,-10,-10,-20,
+        -10,  0,  0,  0,  0,  0,  0,-10,
+        -10,  0,  5, 10, 10,  5,  0,-10,
+        -10,  5,  5, 10, 10,  5,  5,-10,
+        -10,  0, 10, 10, 10, 10,  0,-10,
+        -10, 10, 10, 10, 10, 10, 10,-10,
+        -10,  5,  0,  0,  0,  0,  5,-10,
+        -20,-10,-10,-10,-10,-10,-10,-20];
+      PST[ROOK] = [
+          0,  0,  0,  0,  0,  0,  0,  0,
+          5, 10, 10, 10, 10, 10, 10,  5,
+         -5,  0,  0,  0,  0,  0,  0, -5,
+         -5,  0,  0,  0,  0,  0,  0, -5,
+         -5,  0,  0,  0,  0,  0,  0, -5,
+         -5,  0,  0,  0,  0,  0,  0, -5,
+         -5,  0,  0,  0,  0,  0,  0, -5,
+          0,  0,  0,  5,  5,  0,  0,  0];
+      PST[QUEEN] = [
+        -20,-10,-10, -5, -5,-10,-10,-20,
+        -10,  0,  0,  0,  0,  0,  0,-10,
+        -10,  0,  5,  5,  5,  5,  0,-10,
+         -5,  0,  5,  5,  5,  5,  0, -5,
+          0,  0,  5,  5,  5,  5,  0, -5,
+        -10,  5,  5,  5,  5,  5,  0,-10,
+        -10,  0,  5,  0,  0,  0,  0,-10,
+        -20,-10,-10, -5, -5,-10,-10,-20];
+      const KING_MIDDLE = [
+        -30,-40,-40,-50,-50,-40,-40,-30,
+        -30,-40,-40,-50,-50,-40,-40,-30,
+        -30,-40,-40,-50,-50,-40,-40,-30,
+        -30,-40,-40,-50,-50,-40,-40,-30,
+        -20,-30,-30,-40,-40,-30,-30,-20,
+        -10,-20,-20,-20,-20,-20,-20,-10,
+         20, 20,  0,  0,  0,  0, 20, 20,
+         20, 30, 10,  0,  0, 10, 30, 20];
+      const KING_END = [
+        -50,-40,-30,-20,-20,-30,-40,-50,
+        -30,-20,-10,  0,  0,-10,-20,-30,
+        -30,-10, 20, 30, 30, 20,-10,-30,
+        -30,-10, 30, 40, 40, 30,-10,-30,
+        -30,-10, 30, 40, 40, 30,-10,-30,
+        -30,-10, 20, 30, 30, 20,-10,-30,
+        -30,-30,  0,  0,  0,  0,-30,-30,
+        -50,-30,-30,-30,-30,-30,-30,-50];
+      const PAWN_END_BONUS = [0, 0, 5, 10, 20, 35, 60, 0];   // by rank, counted from the pawn's own side
+
+      // Material plus position for every piece on every square, middle game and end game.
+      const MG = new Int16Array(15 * 128), EG = new Int16Array(15 * 128);
+      for (let type = PAWN; type <= KING; type++) {
+        for (let sq = 0; sq < 128; sq++) {
+          if (sq & 0x88) continue;
+          for (const color of [WHITE, BLACK]) {
+            const rank = sq >> 4, file = sq & 7;
+            const i = (color === WHITE ? 7 - rank : rank) * 8 + file;
+            let mg, eg;
+            if (type === KING) { mg = KING_MIDDLE[i]; eg = KING_END[i]; }
+            else {
+              mg = VALUE[type] + PST[type][i];
+              eg = mg + (type === PAWN ? PAWN_END_BONUS[color === WHITE ? rank : 7 - rank] : 0);
+            }
+            MG[(color | type) * 128 + sq] = mg;
+            EG[(color | type) * 128 + sq] = eg;
+          }
+        }
+      }
+
+      class Position {
+        constructor(fen = START) {
+          this.board = new Int8Array(128);
+          this.kings = new Int16Array(2);
+          // Undo stack: everything needed to take a move back.
+          const N = 2048;
+          this.uMove = new Int32Array(N);
+          this.uCaptured = new Int8Array(N);
+          this.uCastle = new Int8Array(N);
+          this.uEp = new Int16Array(N);
+          this.uHalf = new Int16Array(N);
+          this.uLo = new Int32Array(N);
+          this.uHi = new Int32Array(N);
+          this.setFen(fen);
+        }
+
+        setFen(fen) {
+          const [placement, side, castling = '-', ep = '-', half = '0', full = '1'] = fen.trim().split(/\s+/);
+          this.board.fill(0);
+          let rank = 7, file = 0;
+          for (const ch of placement) {
+            if (ch === '/') { rank--; file = 0; }
+            else if (ch >= '1' && ch <= '8') file += Number(ch);
+            else {
+              const color = ch === ch.toUpperCase() ? WHITE : BLACK;
+              const type = 'pnbrqk'.indexOf(ch.toLowerCase()) + 1;
+              const sq = rank * 16 + file++;
+              this.board[sq] = color | type;
+              if (type === KING) this.kings[color >> 3] = sq;
+            }
+          }
+          this.side = side === 'b' ? BLACK : WHITE;
+          this.castle = (castling.includes('K') ? 1 : 0) | (castling.includes('Q') ? 2 : 0)
+                      | (castling.includes('k') ? 4 : 0) | (castling.includes('q') ? 8 : 0);
+          this.ep = ep !== '-' ? parseSquare(ep) : -1;
+          this.halfmove = Number(half) || 0;
+          this.fullmove = Number(full) || 1;
+          this.ply = 0;
+          this.computeHash();
+        }
+
+        computeHash() {
+          let lo = 0, hi = 0;
+          for (let sq = 0; sq < 120; sq++) {
+            if (sq & 0x88) { sq += 7; continue; }
+            const p = this.board[sq];
+            if (p) { lo ^= Z_LO[p * 128 + sq]; hi ^= Z_HI[p * 128 + sq]; }
+          }
+          lo ^= ZC_LO[this.castle]; hi ^= ZC_HI[this.castle];
+          if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
+          if (this.side === BLACK) { lo ^= ZS_LO; hi ^= ZS_HI; }
+          this.lo = lo; this.hi = hi;
+        }
+
+        /** Is square sq attacked by side `by`? */
+        isAttacked(sq, by) {
+          const b = this.board;
+          if (by === WHITE) {
+            if (!((sq - 15) & 0x88) && b[sq - 15] === (WHITE | PAWN)) return true;
+            if (!((sq - 17) & 0x88) && b[sq - 17] === (WHITE | PAWN)) return true;
+          } else {
+            if (!((sq + 15) & 0x88) && b[sq + 15] === (BLACK | PAWN)) return true;
+            if (!((sq + 17) & 0x88) && b[sq + 17] === (BLACK | PAWN)) return true;
+          }
+          for (let k = 0; k < 8; k++) {
+            const t = sq + KNIGHT_STEPS[k];
+            if (!(t & 0x88) && b[t] === (by | KNIGHT)) return true;
+          }
+          for (let k = 0; k < 8; k++) {
+            const t = sq + KING_STEPS[k];
+            if (!(t & 0x88) && b[t] === (by | KING)) return true;
+          }
+          for (let k = 0; k < 4; k++) {
+            const d = ROOK_STEPS[k];
+            for (let t = sq + d; !(t & 0x88); t += d) {
+              const p = b[t];
+              if (p) { if (p === (by | ROOK) || p === (by | QUEEN)) return true; break; }
+            }
+          }
+          for (let k = 0; k < 4; k++) {
+            const d = BISHOP_STEPS[k];
+            for (let t = sq + d; !(t & 0x88); t += d) {
+              const p = b[t];
+              if (p) { if (p === (by | BISHOP) || p === (by | QUEEN)) return true; break; }
+            }
+          }
+          return false;
+        }
+
+        inCheck() { return this.isAttacked(this.kings[this.side >> 3], this.side ^ 8); }
+
+        /** Did the move just made leave the mover's own king attacked? */
+        leftKingInCheck() { return this.isAttacked(this.kings[(this.side ^ 8) >> 3], this.side); }
+
+        /** Pseudo-legal moves into list from index n; returns the new end. Captures only unless `quiets`. */
+        generate(list, n, quiets) {
+          const b = this.board, us = this.side, them = us ^ 8;
+          for (let sq = 0; sq < 120; sq++) {
+            if (sq & 0x88) { sq += 7; continue; }
+            const p = b[sq];
+            if (!p || (p & 8) !== us) continue;
+            const type = p & 7;
+            if (type === PAWN) {
+              const up = us === WHITE ? 16 : -16;
+              const rank = sq >> 4;
+              const promoting = rank === (us === WHITE ? 6 : 1);
+              for (let side = -1; side <= 1; side += 2) {
+                const t = sq + up + side;
+                if (t & 0x88) continue;
+                const q = b[t];
+                if (q && (q & 8) === them) {
+                  if (promoting) n = this.addPromotions(list, n, sq, t, CAPTURE, quiets);
+                  else list[n++] = encode(sq, t, 0, CAPTURE);
+                } else if (t === this.ep) list[n++] = encode(sq, t, 0, CAPTURE | EN_PASSANT);
+              }
+              const t = sq + up;
+              if (!b[t]) {
+                if (promoting) n = this.addPromotions(list, n, sq, t, 0, quiets);
+                else if (quiets) {
+                  list[n++] = encode(sq, t, 0, 0);
+                  if (rank === (us === WHITE ? 1 : 6) && !b[t + up]) list[n++] = encode(sq, t + up, 0, DOUBLE);
+                }
+              }
+            } else if (type === KNIGHT || type === KING) {
+              const steps = type === KNIGHT ? KNIGHT_STEPS : KING_STEPS;
+              for (let k = 0; k < 8; k++) {
+                const t = sq + steps[k];
+                if (t & 0x88) continue;
+                const q = b[t];
+                if (!q) { if (quiets) list[n++] = encode(sq, t, 0, 0); }
+                else if ((q & 8) === them) list[n++] = encode(sq, t, 0, CAPTURE);
+              }
+              if (type === KING && quiets) n = this.addCastles(list, n);
+            } else {
+              const steps = type === BISHOP ? BISHOP_STEPS : type === ROOK ? ROOK_STEPS : KING_STEPS;
+              for (let k = 0; k < steps.length; k++) {
+                const d = steps[k];
+                for (let t = sq + d; !(t & 0x88); t += d) {
+                  const q = b[t];
+                  if (!q) { if (quiets) list[n++] = encode(sq, t, 0, 0); }
+                  else { if ((q & 8) === them) list[n++] = encode(sq, t, 0, CAPTURE); break; }
+                }
+              }
+            }
+          }
+          return n;
+        }
+
+        addPromotions(list, n, from, to, flags, all) {
+          list[n++] = encode(from, to, QUEEN, flags);
+          if (all) {
+            list[n++] = encode(from, to, KNIGHT, flags);
+            list[n++] = encode(from, to, ROOK, flags);
+            list[n++] = encode(from, to, BISHOP, flags);
+          }
+          return n;
+        }
+
+        addCastles(list, n) {
+          const b = this.board, them = this.side ^ 8;
+          const home = this.side === WHITE ? 0x00 : 0x70;
+          const kingSide = this.side === WHITE ? 1 : 4, queenSide = this.side === WHITE ? 2 : 8;
+          const rook = this.side | ROOK;
+          if (this.kings[this.side >> 3] !== home + 4) return n;
+          if ((this.castle & kingSide) && !b[home + 5] && !b[home + 6] && b[home + 7] === rook
+              && !this.isAttacked(home + 4, them) && !this.isAttacked(home + 5, them) && !this.isAttacked(home + 6, them)) {
+            list[n++] = encode(home + 4, home + 6, 0, CASTLE);
+          }
+          if ((this.castle & queenSide) && !b[home + 3] && !b[home + 2] && !b[home + 1] && b[home] === rook
+              && !this.isAttacked(home + 4, them) && !this.isAttacked(home + 3, them) && !this.isAttacked(home + 2, them)) {
+            list[n++] = encode(home + 4, home + 2, 0, CASTLE);
+          }
+          return n;
+        }
+
+        make(m) {
+          const b = this.board;
+          const from = m & 127, to = (m >> 7) & 127, promo = (m >> 14) & 7, flags = m >> 17;
+          const us = this.side, them = us ^ 8;
+          const piece = b[from];
+          let captured = b[to];
+          const i = this.ply++;
+          this.uMove[i] = m; this.uCastle[i] = this.castle; this.uEp[i] = this.ep;
+          this.uHalf[i] = this.halfmove; this.uLo[i] = this.lo; this.uHi[i] = this.hi;
+
+          let lo = this.lo ^ ZC_LO[this.castle], hi = this.hi ^ ZC_HI[this.castle];
+          if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
+
+          if (flags & EN_PASSANT) {
+            const capSq = us === WHITE ? to - 16 : to + 16;
+            captured = b[capSq];
+            b[capSq] = 0;
+            lo ^= Z_LO[captured * 128 + capSq]; hi ^= Z_HI[captured * 128 + capSq];
+          } else if (captured) {
+            lo ^= Z_LO[captured * 128 + to]; hi ^= Z_HI[captured * 128 + to];
+          }
+          this.uCaptured[i] = captured;
+
+          const placed = promo ? (us | promo) : piece;
+          b[from] = 0;
+          b[to] = placed;
+          lo ^= Z_LO[piece * 128 + from] ^ Z_LO[placed * 128 + to];
+          hi ^= Z_HI[piece * 128 + from] ^ Z_HI[placed * 128 + to];
+
+          if ((piece & 7) === KING) {
+            this.kings[us >> 3] = to;
+            if (flags & CASTLE) {
+              const rookFrom = to > from ? from + 3 : from - 4, rookTo = to > from ? from + 1 : from - 1;
+              const rook = b[rookFrom];
+              b[rookFrom] = 0;
+              b[rookTo] = rook;
+              lo ^= Z_LO[rook * 128 + rookFrom] ^ Z_LO[rook * 128 + rookTo];
+              hi ^= Z_HI[rook * 128 + rookFrom] ^ Z_HI[rook * 128 + rookTo];
+            }
+          }
+
+          this.castle &= CASTLE_KEEP[from] & CASTLE_KEEP[to];
+          lo ^= ZC_LO[this.castle]; hi ^= ZC_HI[this.castle];
+          this.ep = flags & DOUBLE ? (from + to) >> 1 : -1;
+          if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
+          this.halfmove = (piece & 7) === PAWN || captured ? 0 : this.halfmove + 1;
+          if (us === BLACK) this.fullmove++;
+          this.side = them;
+          this.lo = lo ^ ZS_LO;
+          this.hi = hi ^ ZS_HI;
+        }
+
+        unmake() {
+          const b = this.board;
+          const i = --this.ply;
+          const m = this.uMove[i];
+          const from = m & 127, to = (m >> 7) & 127, promo = (m >> 14) & 7, flags = m >> 17;
+          const us = this.side ^ 8;
+          this.side = us;
+          const piece = promo ? (us | PAWN) : b[to];
+          const captured = this.uCaptured[i];
+          b[from] = piece;
+          if (flags & EN_PASSANT) {
+            b[to] = 0;
+            b[us === WHITE ? to - 16 : to + 16] = captured;
+          } else {
+            b[to] = captured;
+          }
+          if ((piece & 7) === KING) {
+            this.kings[us >> 3] = from;
+            if (flags & CASTLE) {
+              const rookFrom = to > from ? from + 3 : from - 4, rookTo = to > from ? from + 1 : from - 1;
+              b[rookFrom] = b[rookTo];
+              b[rookTo] = 0;
+            }
+          }
+          this.castle = this.uCastle[i];
+          this.ep = this.uEp[i];
+          this.halfmove = this.uHalf[i];
+          this.lo = this.uLo[i];
+          this.hi = this.uHi[i];
+          if (us === BLACK) this.fullmove--;
+        }
+
+        makeNull() {
+          const i = this.ply++;
+          this.uMove[i] = 0; this.uCaptured[i] = 0; this.uCastle[i] = this.castle; this.uEp[i] = this.ep;
+          this.uHalf[i] = this.halfmove; this.uLo[i] = this.lo; this.uHi[i] = this.hi;
+          if (this.ep >= 0) { this.lo ^= ZE_LO[this.ep & 7]; this.hi ^= ZE_HI[this.ep & 7]; this.ep = -1; }
+          this.side ^= 8;
+          this.lo ^= ZS_LO; this.hi ^= ZS_HI;
+          this.halfmove++;
+        }
+
+        unmakeNull() {
+          const i = --this.ply;
+          this.side ^= 8;
+          this.ep = this.uEp[i]; this.halfmove = this.uHalf[i]; this.lo = this.uLo[i]; this.hi = this.uHi[i];
+        }
+
+        legalMoves() {
+          const list = new Int32Array(256);
+          const n = this.generate(list, 0, true);
+          const out = [];
+          for (let i = 0; i < n; i++) {
+            this.make(list[i]);
+            if (!this.leftKingInCheck()) out.push(list[i]);
+            this.unmake();
+          }
+          return out;
+        }
+
+        parseUci(text) { return this.legalMoves().find(m => toUci(m) === text) || 0; }
+
+        /** Standard algebraic notation for a legal move, e.g. Nbd2, exd5, O-O, e8=Q+. */
+        san(m, legal = this.legalMoves()) {
+          const from = m & 127, to = (m >> 7) & 127, promo = (m >> 14) & 7, flags = m >> 17;
+          const type = this.board[from] & 7;
+          let s;
+          if (flags & CASTLE) s = (to & 7) === 6 ? 'O-O' : 'O-O-O';
+          else if (type === PAWN) {
+            s = (flags & CAPTURE ? 'abcdefgh'[from & 7] + 'x' : '') + squareName(to) + (promo ? '=' + ' PNBRQK'[promo] : '');
+          } else {
+            s = ' PNBRQK'[type];
+            const rivals = legal.filter(o => o !== m && ((o >> 7) & 127) === to && (this.board[o & 127] & 7) === type);
+            if (rivals.length) {
+              if (!rivals.some(o => (o & 7) === (from & 7))) s += 'abcdefgh'[from & 7];
+              else if (!rivals.some(o => ((o & 127) >> 4) === (from >> 4))) s += (from >> 4) + 1;
+              else s += squareName(from);
+            }
+            s += (flags & CAPTURE ? 'x' : '') + squareName(to);
+          }
+          this.make(m);
+          if (this.inCheck()) s += this.legalMoves().length ? '+' : '#';
+          this.unmake();
+          return s;
+        }
+
+        /** How many times the current position has occurred (same side to move, same rights). */
+        repetitions() {
+          let count = 1;
+          for (let i = this.ply - 2; i >= 0 && i >= this.ply - this.halfmove; i -= 2) {
+            if (this.uLo[i] === this.lo && this.uHi[i] === this.hi) count++;
+          }
+          return count;
+        }
+
+        isRepeat() {
+          for (let i = this.ply - 2; i >= 0 && i >= this.ply - this.halfmove; i -= 2) {
+            if (this.uLo[i] === this.lo && this.uHi[i] === this.hi) return true;
+          }
+          return false;
+        }
+
+        /** Neither side has enough material to checkmate. */
+        insufficientMaterial() {
+          let minors = 0, knights = 0;
+          const bishopSquares = [0, 0];
+          for (let sq = 0; sq < 120; sq++) {
+            if (sq & 0x88) { sq += 7; continue; }
+            const t = this.board[sq] & 7;
+            if (t === PAWN || t === ROOK || t === QUEEN) return false;
+            if (t === KNIGHT) { knights++; minors++; }
+            else if (t === BISHOP) { minors++; bishopSquares[((sq >> 4) + sq) & 1]++; }
+          }
+          if (minors <= 1) return true;
+          return knights === 0 && (bishopSquares[0] === 0 || bishopSquares[1] === 0);
+        }
+
+        hasPieces(color) {
+          for (let sq = 0; sq < 120; sq++) {
+            if (sq & 0x88) { sq += 7; continue; }
+            const p = this.board[sq];
+            if (p && (p & 8) === color && (p & 7) !== PAWN && (p & 7) !== KING) return true;
+          }
+          return false;
+        }
+
+        /** Static score in centipawns from the point of view of the side to move. */
+        evaluate() {
+          const b = this.board;
+          let mg = 0, eg = 0, phase = 0, heavy = 0, minors = 0;
+          let wBishops = 0, bBishops = 0, wPieces = 0, bPieces = 0, wPawns = 0, bPawns = 0;
+          for (let sq = 0; sq < 120; sq++) {
+            if (sq & 0x88) { sq += 7; continue; }
+            const p = b[sq];
+            if (!p) continue;
+            const k = p * 128 + sq, type = p & 7;
+            if (p & BLACK) {
+              mg -= MG[k]; eg -= EG[k];
+              if (type === PAWN) bPawns++;
+              else if (type !== KING) { bPieces += VALUE[type]; if (type === BISHOP) bBishops++; }
+            } else {
+              mg += MG[k]; eg += EG[k];
+              if (type === PAWN) wPawns++;
+              else if (type !== KING) { wPieces += VALUE[type]; if (type === BISHOP) wBishops++; }
+            }
+            phase += PHASE[type];
+            if (type === ROOK || type === QUEEN) heavy++;
+            else if (type === KNIGHT || type === BISHOP) minors++;
+          }
+          if (!wPawns && !bPawns && !heavy && minors <= 1) return 0;   // nobody can checkmate
+          if (phase > 24) phase = 24;
+          let score = ((mg * phase + eg * (24 - phase)) / 24) | 0;
+          if (wBishops >= 2) score += 30;
+          if (bBishops >= 2) score -= 30;
+          // Against a bare king, push it to the edge and bring the other king close: this is
+          // what lets the search find the mate.
+          if (!bPieces && !bPawns && wPieces >= 500) score += this.mopUp(this.kings[0], this.kings[1]);
+          if (!wPieces && !wPawns && bPieces >= 500) score -= this.mopUp(this.kings[1], this.kings[0]);
+          return this.side === WHITE ? score : -score;
+        }
+
+        mopUp(winner, loser) {
+          const lf = loser & 7, lr = loser >> 4;
+          const fromCenter = Math.max(3 - lf, lf - 4) + Math.max(3 - lr, lr - 4);
+          const apart = Math.abs((winner & 7) - lf) + Math.abs((winner >> 4) - lr);
+          return 10 * fromCenter + 4 * (14 - apart);
+        }
+
+        perft(depth) {
+          if (depth === 0) return 1;
+          const list = new Int32Array(256);
+          const n = this.generate(list, 0, true);
+          let total = 0;
+          for (let i = 0; i < n; i++) {
+            this.make(list[i]);
+            if (!this.leftKingInCheck()) total += this.perft(depth - 1);
+            this.unmake();
+          }
+          return total;
+        }
+      }
+
+      /* ---------- Search: alpha-beta with iterative deepening ---------- */
+      const MATE = 30000, INF = 32000, MAX_PLY = 64;
+      const EXACT = 1, LOWER = 2, UPPER = 3;
+      const TT_SIZE = 1 << 20, TT_MASK = TT_SIZE - 1;
+      let tt = null;   // hash table, kept between moves
+
+      /**
+       * Best move for the side to move. Searches one move deeper at a time until maxDepth
+       * or until timeMs is used up. Returns { move, depth, score, nodes }.
+       */
+      function think(pos, maxDepth, timeMs) {
+        if (!tt) {
+          tt = { hi: new Int32Array(TT_SIZE), move: new Int32Array(TT_SIZE), score: new Int16Array(TT_SIZE),
+                 depth: new Int8Array(TT_SIZE), flag: new Uint8Array(TT_SIZE) };
+        }
+        const start = performance.now(), deadline = start + timeMs;
+        const b = pos.board;
+        const moves = new Int32Array(MAX_PLY * 256), scores = new Int32Array(MAX_PLY * 256);
+        const killers = new Int32Array(MAX_PLY * 2), history = new Int32Array(15 * 128);
+        let nodes = 0, stop = false, rootBest = 0, rootScore = 0;
+
+        const outOfTime = () => {
+          if ((++nodes & 2047) === 0 && performance.now() > deadline) stop = true;
+          return stop;
+        };
+
+        // Order: hash move, captures (most valuable victim, least valuable attacker), promotions,
+        // killer moves, then quiet moves by history.
+        function scoreMoves(from, to, ttMove, ply) {
+          for (let i = from; i < to; i++) {
+            const m = moves[i];
+            let s;
+            if (m === ttMove) s = 3000000;
+            else if ((m >> 17) & CAPTURE) {
+              const victim = (m >> 17) & EN_PASSANT ? PAWN : b[(m >> 7) & 127] & 7;
+              s = 2000000 + victim * 16 - (b[m & 127] & 7) + ((m >> 14) & 7) * 64;
+            }
+            else if ((m >> 14) & 7) s = 1900000 + ((m >> 14) & 7);
+            else if (m === killers[ply * 2]) s = 1800000;
+            else if (m === killers[ply * 2 + 1]) s = 1700000;
+            else s = history[b[m & 127] * 128 + ((m >> 7) & 127)];
+            scores[i] = s;
+          }
+        }
+
+        function pick(i, end) {
+          let best = i;
+          for (let j = i + 1; j < end; j++) if (scores[j] > scores[best]) best = j;
+          if (best !== i) {
+            const m = moves[i]; moves[i] = moves[best]; moves[best] = m;
+            const s = scores[i]; scores[i] = scores[best]; scores[best] = s;
+          }
+          return moves[i];
+        }
+
+        // Captures only, until the position is quiet, so a search never stops mid-exchange.
+        function quiesce(alpha, beta, ply) {
+          if (outOfTime()) return 0;
+          const inCheck = pos.inCheck();
+          let best = -INF;
+          if (!inCheck) {
+            best = pos.evaluate();
+            if (best >= beta || ply >= MAX_PLY - 1) return best;
+            if (best > alpha) alpha = best;
+          } else if (ply >= MAX_PLY - 1) return pos.evaluate();
+
+          const base = ply * 256;
+          const end = pos.generate(moves, base, inCheck);
+          scoreMoves(base, end, 0, ply);
+          let legal = 0;
+          for (let i = base; i < end; i++) {
+            const m = pick(i, end);
+            pos.make(m);
+            if (pos.leftKingInCheck()) { pos.unmake(); continue; }
+            legal++;
+            const score = -quiesce(-beta, -alpha, ply + 1);
+            pos.unmake();
+            if (stop) return 0;
+            if (score > best) {
+              best = score;
+              if (score > alpha) { alpha = score; if (score >= beta) break; }
+            }
+          }
+          if (inCheck && legal === 0) return -MATE + ply;
+          return best;
+        }
+
+        function search(depth, alpha, beta, ply, allowNull) {
+          if (ply > 0) {
+            if (pos.halfmove >= 100 || pos.isRepeat()) return 0;
+            alpha = Math.max(alpha, -MATE + ply);
+            beta = Math.min(beta, MATE - ply - 1);
+            if (alpha >= beta) return alpha;
+          }
+          const inCheck = pos.inCheck();
+          if (inCheck) depth++;
+          if (depth <= 0) return quiesce(alpha, beta, ply);
+          if (outOfTime()) return 0;
+          if (ply >= MAX_PLY - 1) return pos.evaluate();
+
+          const slot = pos.lo & TT_MASK;
+          let ttMove = 0;
+          if (tt.flag[slot] && tt.hi[slot] === pos.hi) {
+            ttMove = tt.move[slot];
+            if (ply > 0 && tt.depth[slot] >= depth) {
+              let s = tt.score[slot];
+              if (s > MATE - 200) s -= ply; else if (s < -MATE + 200) s += ply;
+              const f = tt.flag[slot];
+              if (f === EXACT || (f === LOWER && s >= beta) || (f === UPPER && s <= alpha)) return s;
+            }
+          }
+
+          const pvNode = beta - alpha > 1;
+          // Null move: if passing still leaves us above beta, this line is too good to need searching.
+          if (allowNull && !pvNode && !inCheck && depth >= 3 && ply > 0 && pos.hasPieces(pos.side) && pos.evaluate() >= beta) {
+            pos.makeNull();
+            const score = -search(depth - 3, -beta, -beta + 1, ply + 1, false);
+            pos.unmakeNull();
+            if (stop) return 0;
+            if (score >= beta) return score > MATE - 200 ? beta : score;
+          }
+
+          const base = ply * 256;
+          const end = pos.generate(moves, base, true);
+          scoreMoves(base, end, ttMove, ply);
+          const alphaStart = alpha;
+          let best = -INF, bestMove = 0, legal = 0;
+          for (let i = base; i < end; i++) {
+            const m = pick(i, end);
+            pos.make(m);
+            if (pos.leftKingInCheck()) { pos.unmake(); continue; }
+            legal++;
+            const quiet = !((m >> 17) & CAPTURE) && !((m >> 14) & 7);
+            let score;
+            if (legal === 1) {
+              score = -search(depth - 1, -beta, -alpha, ply + 1, true);
+            } else {
+              // Late quiet moves are searched a little shallower first, with a null window.
+              let r = 0;
+              if (depth >= 3 && quiet && !inCheck && legal > 3 && m !== killers[ply * 2]
+                  && m !== killers[ply * 2 + 1] && !pos.inCheck()) r = legal > 8 ? 2 : 1;
+              score = -search(depth - 1 - r, -alpha - 1, -alpha, ply + 1, true);
+              if (score > alpha && r) score = -search(depth - 1, -alpha - 1, -alpha, ply + 1, true);
+              if (score > alpha && score < beta) score = -search(depth - 1, -beta, -alpha, ply + 1, true);
+            }
+            pos.unmake();
+            if (stop) return 0;
+            if (score > best) {
+              best = score;
+              bestMove = m;
+              if (ply === 0) { rootBest = m; rootScore = score; }
+              if (score > alpha) {
+                alpha = score;
+                if (score >= beta) {
+                  if (quiet) {
+                    if (killers[ply * 2] !== m) { killers[ply * 2 + 1] = killers[ply * 2]; killers[ply * 2] = m; }
+                    history[b[m & 127] * 128 + ((m >> 7) & 127)] += depth * depth;
+                  }
+                  break;
+                }
+              }
+            }
+          }
+          if (legal === 0) return inCheck ? -MATE + ply : 0;
+
+          let stored = best;
+          if (stored > MATE - 200) stored += ply; else if (stored < -MATE + 200) stored -= ply;
+          tt.hi[slot] = pos.hi;
+          tt.move[slot] = bestMove;
+          tt.score[slot] = stored;
+          tt.depth[slot] = depth;
+          tt.flag[slot] = best >= beta ? LOWER : best > alphaStart ? EXACT : UPPER;
+          return best;
+        }
+
+        let bestMove = 0, bestScore = 0, depthDone = 0;
+        for (let depth = 1; depth <= maxDepth; depth++) {
+          const score = search(depth, -INF, INF, 0, false);
+          if (rootBest) { bestMove = rootBest; bestScore = rootScore; }   // keeps a finished part of a cut-off search
+          if (stop) break;
+          depthDone = depth;
+          bestScore = score;
+          if (Math.abs(score) > MATE - MAX_PLY) break;              // found a forced mate
+          if (performance.now() - start > timeMs * 0.5) break;      // the next depth would not finish
+        }
+        if (!bestMove) bestMove = pos.legalMoves()[0] || 0;
+        return { move: bestMove, depth: Math.max(depthDone, 1), score: bestScore, nodes };
+      }
+
+      /** Replays the game so far from the start, then thinks about the position reached. */
+      function thinkFromMoves(uciMoves, maxDepth, timeMs) {
+        const pos = new Position();
+        for (const text of uciMoves) {
+          const m = pos.parseUci(text);
+          if (!m) break;
+          pos.make(m);
+        }
+        const r = think(pos, maxDepth, timeMs);
+        return { uci: r.move ? toUci(r.move) : null, depth: r.depth, score: r.score, nodes: r.nodes };
+      }
+
+      return {
+        WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, CAPTURE, EN_PASSANT, CASTLE,
+        Position, squareName, toUci, think, thinkFromMoves,
+      };
+    }
+  </script>
+
+  <script>
+    /* ---------- The page: board, scoreboard, move list and controls ---------- */
+    (() => {
+      'use strict';
+      const C = chessCore();
+      const { WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, EN_PASSANT, CASTLE } = C;
+
+      const GLYPH = { [KING]: '♚', [QUEEN]: '♛', [ROOK]: '♜', [BISHOP]: '♝', [KNIGHT]: '♞', [PAWN]: '♟' };
+      const NAME = { [KING]: 'king', [QUEEN]: 'queen', [ROOK]: 'rook', [BISHOP]: 'bishop', [KNIGHT]: 'knight', [PAWN]: 'pawn' };
+      const TEXT_STYLE = '︎';   // ask for the plain-text symbol, not an emoji
+
+      // How hard the computer tries: a depth limit (moves looked ahead) and a time limit.
+      const LEVELS = {
+        1: { depth: 1,  ms: 2000, text: '<b>Beginner:</b> looks one move ahead.' },
+        2: { depth: 2,  ms: 2000, text: '<b>Easy:</b> looks two moves ahead.' },
+        3: { depth: 4,  ms: 3000, text: '<b>Medium:</b> looks four moves ahead.' },
+        4: { depth: 6,  ms: 3000, text: '<b>Hard:</b> looks six moves ahead.' },
+        5: { depth: 64, ms: 4000, text: '<b>Expert:</b> thinks for up to 4 seconds a move, looking as far ahead as it can.' },
+      };
+
+      // A few well-known openings, so the computer's games don't all start the same way.
+      const BOOK = [
+        'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6', 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5', 'e2e4 e7e5 g1f3 b8c6 d2d4 e5d4',
+        'e2e4 e7e5 g1f3 g8f6 f3e5 d7d6', 'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4', 'e2e4 c7c5 g1f3 b8c6 d2d4 c5d4',
+        'e2e4 c7c5 b1c3 b8c6 g2g3 g7g6', 'e2e4 e7e6 d2d4 d7d5 b1c3 g8f6', 'e2e4 c7c6 d2d4 d7d5 b1c3 d5e4',
+        'e2e4 d7d5 e4d5 d8d5 b1c3 d5a5', 'd2d4 d7d5 c2c4 e7e6 b1c3 g8f6', 'd2d4 d7d5 c2c4 c7c6 g1f3 g8f6',
+        'd2d4 d7d5 c2c4 d5c4 g1f3 g8f6', 'd2d4 g8f6 c2c4 e7e6 b1c3 f8b4', 'd2d4 g8f6 c2c4 g7g6 b1c3 f8g7',
+        'd2d4 g8f6 g1f3 e7e6 c1g5 h7h6', 'c2c4 e7e5 b1c3 g8f6 g1f3 b8c6', 'c2c4 g8f6 b1c3 e7e6 e2e4 d7d5',
+        'g1f3 d7d5 d2d4 g8f6 c2c4 e7e6', 'g1f3 g8f6 c2c4 g7g6 b1c3 f8g7',
+      ].map(line => line.split(' '));
+
+      const engine = createEngine();
+      const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const $ = id => document.getElementById(id);
+      const ui = {
+        board: $('board'), frame: $('frame'), promo: $('promo'), ranks: $('ranks'), files: $('files'),
+        topWho: $('topWho'), bottomWho: $('bottomWho'), capsTop: $('capsTop'), capsBottom: $('capsBottom'),
+        status: $('status'), title: $('gameTitle'), pill: $('sidePill'),
+        next: $('nextBtn'), undo: $('undoBtn'), resign: $('resignBtn'), reset: $('resetBtn'),
+        levelDesc: $('levelDesc'), slider: $('randomPct'), sliderOut: $('randomOut'),
+        moves: $('moves'), movesWrap: $('movesWrap'), movesEmpty: $('movesEmpty'), legend: $('legend'),
+        count: { you: $('scoreYou'), cpu: $('scoreCpu'), draw: $('scoreDraw') },
+      };
+
+      const score = { you: 0, cpu: 0, draw: 0 };
+      let game = 0;
+      let youColor = WHITE;
+      let pos = new C.Position();
+      let record = [];        // { m, uci, san, who: 'you' | 'cpu', kind: 'best' | 'random' | 'book', depth }
+      let legal = [];         // legal moves in the current position
+      let result = null;      // null while playing, then { type, winner: 'you' | 'cpu' | 'draw' }
+      let selected = -1;      // square of the piece you have picked up
+      let promoChoices = null;
+      let thinking = false;
+      let request = 0;        // bumps to cancel a pending computer move
+      let level = 2;
+      let cursor = 0x14;      // keyboard focus square
+
+      // ----- Board squares: 64 buttons; which square each shows depends on who plays White.
+      const squares = [];
+      for (let i = 0; i < 64; i++) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'sq';
+        el.dataset.i = i;
+        el.tabIndex = -1;
+        ui.board.appendChild(el);
+        squares.push(el);
+      }
+      const sqAt = i => youColor === WHITE ? (7 - (i >> 3)) * 16 + (i & 7) : (i >> 3) * 16 + (7 - (i & 7));
+      const indexOf = sq => youColor === WHITE ? (7 - (sq >> 4)) * 8 + (sq & 7) : (sq >> 4) * 8 + (7 - (sq & 7));
+      const pieceHtml = p => `<span class="pc ${p & BLACK ? 'b' : 'w'}">${GLYPH[p & 7]}${TEXT_STYLE}</span>`;
+      const yourTurn = () => !result && !thinking && !promoChoices && pos.side === youColor;
+
+      function startGame(n) {
+        request++;
+        engine.cancel();
+        game = n;
+        youColor = n % 2 === 1 ? WHITE : BLACK;   // you play White (and move first) in odd-numbered games
+        pos = new C.Position();
+        record = [];
+        legal = pos.legalMoves();
+        result = null;
+        selected = -1;
+        thinking = false;
+        hidePromotion();
+        cursor = youColor === WHITE ? 0x14 : 0x64;
+        squares.forEach(el => { delete el.dataset.p; });
+        ui.ranks.innerHTML = [...Array(8)].map((_, i) => `<span>${youColor === WHITE ? 8 - i : i + 1}</span>`).join('');
+        ui.files.innerHTML = [...Array(8)].map((_, i) => `<span>${'abcdefgh'[youColor === WHITE ? i : 7 - i]}</span>`).join('');
+        render();
+        if (pos.side !== youColor) computerTurn();
+      }
+
+      // ----- Your moves: click a piece then a square, or drag it with a mouse.
+      function squareClicked(sq) {
+        if (!yourTurn()) return;
+        cursor = sq;
+        if (selected >= 0 && sq !== selected) {
+          const options = legal.filter(m => (m & 127) === selected && ((m >> 7) & 127) === sq);
+          if (options.length) { tryMove(options, true); return; }
+        }
+        const p = pos.board[sq];
+        const movable = p && (p & 8) === youColor && legal.some(m => (m & 127) === sq);
+        selected = movable && sq !== selected ? sq : -1;
+        render();
+      }
+
+      function tryMove(options, animate) {
+        if (options.length > 1) { showPromotion(options); return; }   // a pawn reaching the far side
+        playMove(options[0], 'you', null, null, animate);
+      }
+
+      let drag = null, suppressClick = false;
+      ui.board.addEventListener('click', e => {
+        if (suppressClick) { suppressClick = false; return; }
+        const el = e.target.closest('.sq');
+        if (el) squareClicked(sqAt(Number(el.dataset.i)));
+      });
+      ui.board.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'touch' || e.button !== 0 || !yourTurn()) return;
+        const el = e.target.closest('.sq');
+        if (!el) return;
+        const sq = sqAt(Number(el.dataset.i)), p = pos.board[sq];
+        if (!p || (p & 8) !== youColor || !legal.some(m => (m & 127) === sq)) return;
+        drag = { sq, x: e.clientX, y: e.clientY, id: e.pointerId, active: false, ghost: null };
+      });
+      ui.board.addEventListener('pointermove', e => {
+        if (!drag || e.pointerId !== drag.id) return;
+        if (!drag.active) {
+          if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+          drag.active = true;
+          ui.board.setPointerCapture(e.pointerId);
+          selected = drag.sq;
+          render();
+          squares[indexOf(drag.sq)].classList.add('lifted');
+          drag.ghost = document.createElement('span');
+          drag.ghost.className = 'pc drag ' + (youColor === WHITE ? 'w' : 'b');
+          drag.ghost.textContent = GLYPH[pos.board[drag.sq] & 7] + TEXT_STYLE;
+          ui.frame.appendChild(drag.ghost);
+        }
+        const r = ui.frame.getBoundingClientRect();
+        drag.ghost.style.left = (e.clientX - r.left) + 'px';
+        drag.ghost.style.top = (e.clientY - r.top) + 'px';
+      });
+      function endDrag(e, drop) {
+        if (!drag || e.pointerId !== drag.id) return;
+        const d = drag;
+        drag = null;
+        if (!d.active) return;            // it was a click; the click handler takes it from here
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 0);
+        d.ghost.remove();
+        squares[indexOf(d.sq)].classList.remove('lifted');
+        if (drop) {
+          const target = squareAtPoint(e.clientX, e.clientY);
+          const options = legal.filter(m => (m & 127) === d.sq && ((m >> 7) & 127) === target);
+          if (options.length) { tryMove(options, false); return; }
+        }
+        render();
+      }
+      ui.board.addEventListener('pointerup', e => endDrag(e, true));
+      ui.board.addEventListener('pointercancel', e => endDrag(e, false));
+
+      function squareAtPoint(x, y) {
+        const r = ui.board.getBoundingClientRect();
+        const col = Math.floor((x - r.left) / (r.width / 8)), row = Math.floor((y - r.top) / (r.height / 8));
+        return col < 0 || col > 7 || row < 0 || row > 7 ? -1 : sqAt(row * 8 + col);
+      }
+
+      // Keyboard: arrows move between squares, Enter or Space picks up and puts down.
+      ui.board.addEventListener('keydown', e => {
+        const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const i = indexOf(cursor);
+        const row = Math.min(7, Math.max(0, (i >> 3) + step[0])), col = Math.min(7, Math.max(0, (i & 7) + step[1]));
+        cursor = sqAt(row * 8 + col);
+        squares.forEach((el, k) => { el.tabIndex = sqAt(k) === cursor ? 0 : -1; });
+        squares[indexOf(cursor)].focus();
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        if (promoChoices) { hidePromotion(); render(); }
+        else if (selected >= 0) { selected = -1; render(); }
+      });
+
+      // ----- Promotion picker
+      function showPromotion(options) {
+        promoChoices = options;
+        const color = youColor === WHITE ? 'w' : 'b';
+        ui.promo.innerHTML = '<div class="choices">' + [QUEEN, ROOK, BISHOP, KNIGHT].map(t =>
+          `<button type="button" data-t="${t}" aria-label="${NAME[t]}"><span class="pc ${color}">${GLYPH[t]}${TEXT_STYLE}</span></button>`
+        ).join('') + '</div>';
+        ui.promo.hidden = false;
+        ui.promo.querySelector('button').focus();
+        render();
+      }
+      function hidePromotion() {
+        promoChoices = null;
+        ui.promo.hidden = true;
+        ui.promo.innerHTML = '';
+      }
+      ui.promo.addEventListener('click', e => {
+        const button = e.target.closest('button[data-t]');
+        const choices = promoChoices;
+        hidePromotion();
+        if (!button) { render(); return; }   // clicked beside the choices: cancel
+        playMove(choices.find(m => ((m >> 14) & 7) === Number(button.dataset.t)), 'you', null, null, true);
+      });
+
+      // ----- Playing moves
+      function playMove(m, who, kind, depth, animate) {
+        const san = pos.san(m, legal);
+        pos.make(m);
+        record.push({ m, uci: C.toUci(m), san, who, kind, depth });
+        legal = pos.legalMoves();
+        selected = -1;
+        const end = gameOver();
+        if (end) {
+          result = end;
+          score[end.winner]++;
+          bump(ui.count[end.winner]);
+        }
+        render();
+        if (animate) animateMove(m);
+        if (end && ui.board.contains(document.activeElement)) ui.next.focus();
+        if (!result && pos.side !== youColor) computerTurn();
+      }
+
+      function gameOver() {
+        if (!legal.length) {
+          if (pos.inCheck()) return { type: 'checkmate', winner: pos.side === youColor ? 'cpu' : 'you' };
+          return { type: 'stalemate', winner: 'draw' };
+        }
+        if (pos.halfmove >= 100) return { type: 'fifty', winner: 'draw' };
+        if (pos.repetitions() >= 3) return { type: 'repetition', winner: 'draw' };
+        if (pos.insufficientMaterial()) return { type: 'material', winner: 'draw' };
+        return null;
+      }
+
+      function computerTurn() {
+        thinking = true;
+        const id = ++request;
+        render();
+        setTimeout(async () => {
+          if (id !== request) return;
+          let move = 0, kind = 'best', depth = null;
+          if (Math.random() * 100 < Number(ui.slider.value)) {
+            move = legal[Math.floor(Math.random() * legal.length)];
+            kind = 'random';
+          } else {
+            move = bookMove();
+            if (move) kind = 'book';
+            else {
+              const lv = LEVELS[level];
+              const r = await engine.think(record.map(x => x.uci), lv.depth, lv.ms);
+              if (id !== request) return;
+              move = (r && legal.find(m => C.toUci(m) === r.uci)) || legal[0];
+              depth = r ? r.depth : null;
+            }
+          }
+          thinking = false;
+          playMove(move, 'cpu', kind, depth, true);
+        }, 300);
+      }
+
+      function bookMove() {
+        const played = record.map(x => x.uci);
+        const next = BOOK.filter(line => line.length > played.length && played.every((u, i) => line[i] === u))
+                         .map(line => line[played.length]);
+        if (!next.length) return 0;
+        const choice = next[Math.floor(Math.random() * next.length)];
+        return legal.find(m => C.toUci(m) === choice) || 0;
+      }
+
+      function canTakeBack() { return !result && !thinking && !promoChoices && record.some(r => r.who === 'you'); }
+
+      // Undo your last move and the computer's reply to it.
+      function takeBack() {
+        if (!canTakeBack()) return;
+        let n = record.length;
+        while (n && record[n - 1].who === 'cpu') n--;
+        record = record.slice(0, n - 1);
+        pos = new C.Position();
+        for (const r of record) pos.make(r.m);
+        legal = pos.legalMoves();
+        selected = -1;
+        render();
+      }
+
+      // ----- Drawing
+      function render() {
+        const over = !!result;
+        const mine = yourTurn();
+
+        for (const k in score) ui.count[k].textContent = score[k];
+        ui.title.textContent = `Game ${game}`;
+        ui.pill.textContent = youColor === WHITE ? 'You play White' : 'You play Black';
+        ui.pill.className = 'pill ' + (youColor === WHITE ? 'you' : 'cpu');
+        ui.bottomWho.className = 'who ' + (youColor === WHITE ? 'white' : 'black');
+        ui.topWho.className = 'who ' + (youColor === WHITE ? 'black' : 'white');
+
+        ui.board.classList.toggle('your-turn', mine);
+        const last = record.length ? record[record.length - 1].m : 0;
+        const lastFrom = last ? last & 127 : -1, lastTo = last ? (last >> 7) & 127 : -1;
+        const checkSq = pos.inCheck() ? pos.kings[pos.side >> 3] : -1;
+        const targets = new Map();
+        if (selected >= 0) for (const m of legal) if ((m & 127) === selected) targets.set((m >> 7) & 127, m);
+
+        for (let i = 0; i < 64; i++) {
+          const sq = sqAt(i), el = squares[i], p = pos.board[sq];
+          let cls = 'sq ' + (((sq >> 4) + sq) & 1 ? 'light' : 'dark');
+          if (sq === lastFrom || sq === lastTo) cls += ' last';
+          if (sq === selected) cls += ' sel';
+          if (targets.has(sq)) cls += ' target' + (p || ((targets.get(sq) >> 17) & EN_PASSANT) ? ' cap' : '');
+          if (sq === checkSq) cls += ' check';
+          if (mine && p && (p & 8) === youColor) cls += ' mine';
+          el.className = cls;
+          if (el.dataset.p !== String(p)) {   // only touch squares whose piece changed
+            el.dataset.p = p;
+            el.innerHTML = p ? pieceHtml(p) : '';
+          }
+          const what = p ? `${p & BLACK ? 'black' : 'white'} ${NAME[p & 7]}` : 'empty';
+          el.setAttribute('aria-label', `${C.squareName(sq)}, ${what}${targets.has(sq) ? ', you can move here' : ''}`);
+          el.tabIndex = sq === cursor ? 0 : -1;
+        }
+
+        renderCaptures();
+        renderStatus();
+        renderMoves();
+
+        ui.next.hidden = !over;
+        if (over) {
+          const n = game + 1;
+          ui.next.textContent = `Play game ${n} (you play ${n % 2 === 1 ? 'White' : 'Black'})`;
+        }
+        ui.undo.hidden = over;
+        ui.undo.disabled = !canTakeBack();
+        ui.resign.hidden = over;
+      }
+
+      // Pieces each side has taken, and who is ahead on material.
+      function renderCaptures() {
+        const START_COUNT = { [PAWN]: 8, [KNIGHT]: 2, [BISHOP]: 2, [ROOK]: 2, [QUEEN]: 1 };
+        const PAWNS_WORTH = { [PAWN]: 1, [KNIGHT]: 3, [BISHOP]: 3, [ROOK]: 5, [QUEEN]: 9 };
+        const count = { [WHITE]: {}, [BLACK]: {} }, material = { [WHITE]: 0, [BLACK]: 0 };
+        for (let sq = 0; sq < 120; sq++) {
+          if (sq & 0x88) { sq += 7; continue; }
+          const p = pos.board[sq];
+          if (!p || (p & 7) === KING) continue;
+          count[p & 8][p & 7] = (count[p & 8][p & 7] || 0) + 1;
+          material[p & 8] += PAWNS_WORTH[p & 7];
+        }
+        const taken = color => {   // pieces of `color` that are no longer on the board
+          let html = '';
+          for (const t of [QUEEN, ROOK, BISHOP, KNIGHT, PAWN]) {
+            for (let k = count[color][t] || 0; k < START_COUNT[t]; k++) html += pieceHtml(color | t);
+          }
+          return html;
+        };
+        const cpuColor = youColor ^ 8;
+        const lead = material[youColor] - material[cpuColor];
+        ui.capsBottom.innerHTML = taken(cpuColor) + (lead > 0 ? `<span class="adv">+${lead}</span>` : '');
+        ui.capsTop.innerHTML = taken(youColor) + (lead < 0 ? `<span class="adv">+${-lead}</span>` : '');
+      }
+
+      function renderStatus() {
+        let text, tone = '';
+        if (result) {
+          const n = game;
+          ({ text, tone } = {
+            checkmate: result.winner === 'you'
+              ? { text: `Checkmate! You win game ${n}.`, tone: 'you' }
+              : { text: `Checkmate. The computer wins game ${n}.`, tone: 'cpu' },
+            stalemate: { text: `Stalemate: game ${n} is a draw.`, tone: 'draw' },
+            repetition: { text: `Game ${n} is a draw by threefold repetition.`, tone: 'draw' },
+            fifty: { text: `Game ${n} is a draw by the fifty-move rule.`, tone: 'draw' },
+            material: { text: `Game ${n} is a draw: neither side can checkmate.`, tone: 'draw' },
+            resign: { text: `You resigned game ${n}.`, tone: 'cpu' },
+          }[result.type]);
+        } else if (promoChoices) {
+          text = 'Choose what your pawn becomes.';
+        } else if (thinking) {
+          text = 'Computer is thinking…';
+          tone = 'thinking';
+        } else {
+          const last = record[record.length - 1];
+          text = (last ? `Computer played ${last.san}. ` : '')
+               + (pos.inCheck() ? 'Check! ' : '')
+               + (record.length ? 'Your move.' : 'Your move: you play White, so you go first.');
+        }
+        ui.status.textContent = text;
+        ui.status.className = 'status ' + tone;
+      }
+
+      function renderMoves() {
+        const cell = i => {
+          const r = record[i];
+          if (!r) return '<td></td>';
+          const title = r.who === 'you' ? 'Your move'
+            : r.kind === 'random' ? 'Computer: a random move'
+            : r.kind === 'book' ? 'Computer: a standard opening move'
+            : `Computer: best move found looking ${r.depth} move${r.depth === 1 ? '' : 's'} ahead`;
+          const cls = [r.who, r.kind === 'random' ? 'random' : '', i === record.length - 1 ? 'latest' : ''].join(' ');
+          return `<td class="${cls}" data-from="${r.m & 127}" data-to="${(r.m >> 7) & 127}" title="${title}">${r.san}</td>`;
+        };
+        let html = '';
+        for (let i = 0; i < record.length; i += 2) html += `<tr><td class="no">${i / 2 + 1}.</td>${cell(i)}${cell(i + 1)}</tr>`;
+        ui.moves.innerHTML = html;
+        ui.movesWrap.hidden = record.length === 0;
+        ui.movesEmpty.hidden = record.length > 0;
+        ui.movesEmpty.textContent = youColor === WHITE ? 'No moves yet. You go first.' : 'No moves yet. The computer goes first.';
+        ui.legend.hidden = !record.some(r => r.kind === 'random');
+        ui.movesWrap.scrollTop = ui.movesWrap.scrollHeight;
+      }
+
+      // Slide the moved piece (and the rook, when castling) from where it came from.
+      function animateMove(m) {
+        if (reduceMotion) return;
+        const from = m & 127, to = (m >> 7) & 127;
+        slide(from, to);
+        if ((m >> 17) & CASTLE) slide(to > from ? from + 3 : from - 4, to > from ? from + 1 : from - 1);
+      }
+      function slide(from, to) {
+        const piece = squares[indexOf(to)].querySelector('.pc');
+        if (!piece || !piece.animate) return;
+        const a = squares[indexOf(from)].getBoundingClientRect(), b = squares[indexOf(to)].getBoundingClientRect();
+        piece.classList.add('moving');
+        piece.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: 'none' }],
+                      { duration: 220, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' })
+             .onfinish = () => piece.classList.remove('moving');
+      }
+
+      function bump(node) {
+        node.classList.remove('bump');
+        void node.offsetWidth;   // restart the animation
+        node.classList.add('bump');
+      }
+
+      // Hovering a move in the list outlines its squares on the board.
+      ui.moves.addEventListener('mouseover', e => {
+        const td = e.target.closest('td[data-from]');
+        const marked = td ? [Number(td.dataset.from), Number(td.dataset.to)] : [];
+        squares.forEach((el, i) => el.classList.toggle('hint', marked.includes(sqAt(i))));
+      });
+      ui.moves.addEventListener('mouseleave', () => squares.forEach(el => el.classList.remove('hint')));
+
+      // ----- Controls
+      document.querySelectorAll('input[name="level"]').forEach(input => {
+        input.addEventListener('change', () => { level = Number(input.value); showLevel(); });
+        if (input.checked) level = Number(input.value);
+      });
+      function showLevel() { ui.levelDesc.innerHTML = LEVELS[level].text; }
+      showLevel();
+
+      const showPct = () => { ui.sliderOut.textContent = ui.slider.value + '%'; };
+      ui.slider.addEventListener('input', showPct);
+      showPct();
+
+      ui.undo.addEventListener('click', takeBack);
+      ui.next.addEventListener('click', () => startGame(game + 1));
+
+      // Resign and Reset ask for a second click.
+      function twoStep(button, label, confirmLabel, needsConfirm, action) {
+        let armed = false, timer = null;
+        const disarm = () => { armed = false; clearTimeout(timer); button.textContent = label; button.classList.remove('armed'); };
+        button.addEventListener('click', () => {
+          if (needsConfirm() && !armed) {
+            armed = true;
+            button.textContent = confirmLabel;
+            button.classList.add('armed');
+            timer = setTimeout(disarm, 3000);
+            return;
+          }
+          disarm();
+          action();
+        });
+      }
+      twoStep(ui.resign, 'Resign', 'Click again to resign', () => true, () => {
+        if (result) return;
+        request++;
+        engine.cancel();
+        thinking = false;
+        hidePromotion();
+        result = { type: 'resign', winner: 'cpu' };
+        score.cpu++;
+        bump(ui.count.cpu);
+        render();
+      });
+      twoStep(ui.reset, 'Reset series', 'Click again to reset', () => game > 1 || record.length > 0, () => {
+        score.you = score.cpu = score.draw = 0;
+        startGame(1);
+      });
+
+      /**
+       * The computer player runs in a background worker built from chessCore's own source,
+       * so the page stays responsive. If a worker can't be started, it thinks on the page.
+       */
+      function createEngine() {
+        let worker = null, busy = false, seq = 0;
+        const pending = new Map();
+        const runHere = job => C.thinkFromMoves(job.moves, job.depth, job.ms);
+
+        function spawn() {
+          try {
+            const source = 'const Core = (' + chessCore.toString() + ')();\n'
+              + 'self.onmessage = e => { const d = e.data; const r = Core.thinkFromMoves(d.moves, d.depth, d.ms); r.id = d.id; self.postMessage(r); };';
+            const w = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+            w.onmessage = e => {
+              busy = false;
+              const job = pending.get(e.data.id);
+              if (!job) return;
+              pending.delete(e.data.id);
+              clearTimeout(job.timer);
+              job.resolve(e.data);
+            };
+            w.onerror = e => { e.preventDefault(); giveUp(); };
+            return w;
+          } catch (err) {
+            return null;
+          }
+        }
+
+        function giveUp() {   // the worker failed: finish any waiting job on the page instead
+          if (worker) worker.terminate();
+          worker = null;
+          busy = false;
+          for (const job of pending.values()) { clearTimeout(job.timer); job.resolve(runHere(job)); }
+          pending.clear();
+        }
+
+        worker = spawn();
+        return {
+          think(moves, depth, ms) {
+            const job = { moves, depth, ms };
+            if (!worker) return new Promise(resolve => setTimeout(() => resolve(runHere(job)), 20));
+            return new Promise(resolve => {
+              const id = ++seq;
+              job.resolve = resolve;
+              job.timer = setTimeout(() => { if (pending.delete(id)) { giveUp(); resolve(runHere(job)); } }, ms + 10000);
+              pending.set(id, job);
+              busy = true;
+              worker.postMessage({ id, moves, depth, ms });
+            });
+          },
+          cancel() {   // drop a search nobody is waiting for any more
+            if (!worker || !busy) return;
+            worker.terminate();
+            pending.forEach(job => clearTimeout(job.timer));
+            pending.clear();
+            busy = false;
+            worker = spawn();
+          },
+        };
+      }
+
+      startGame(1);
+    })();
+  </script>
+</body>
+</html>

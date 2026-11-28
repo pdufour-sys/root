@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tic Tac Toe</title>
+
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+
+    <style>
+      :root {
+          --bg: #f4f1e4;
+          --bg-accent: #e8e2c4;
+          --card: #ffffff;
+          --text: #2a2a2a;
+          --muted: #6b6b6b;
+          --heading: #1f3a5f;
+          --link: #1f5fa8;
+          --link-hover: #c0532b;
+          --border: #e2ddc8;
+          --shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+
+          /* Players: you are orange, the computer is blue. */
+          --you: #c0532b;
+          --you-tint: #f8e7de;
+          --cpu: #1f5fa8;
+          --cpu-tint: #e2ecf8;
+          --draw: #857d68;
+          --draw-tint: #efece1;
+
+          --grid: #d9d1b5;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+          margin: 0;
+          padding: 0;
+          min-height: 100%;
+          font-family: "Inter", Arial, sans-serif;
+          color: var(--text);
+          background: linear-gradient(180deg, var(--bg-accent) 0%, var(--bg) 320px);
+      }
+
+      a { color: var(--link); text-decoration: none; font-weight: 500; }
+      a:hover, a:focus-visible { color: var(--link-hover); text-decoration: underline; }
+
+      .top { max-width: 980px; margin: 0 auto; padding: 18px 16px 0; font-size: 0.9rem; }
+
+      header { text-align: center; padding: 14px 16px 26px; }
+      header h1 {
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: clamp(1.9rem, 4.5vw, 2.6rem);
+          font-weight: 700;
+          letter-spacing: 0.03em;
+          color: var(--heading);
+          margin: 0;
+      }
+      header .sub { margin: 8px 0 0; color: var(--muted); }
+      header .rule { width: 64px; height: 4px; margin: 16px auto 0; border-radius: 2px; background: var(--link-hover); }
+
+      main { max-width: 980px; margin: 0 auto; padding: 0 16px 64px; }
+
+      /* ---------- Scoreboard ---------- */
+      .scoreboard {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+          margin-bottom: 20px;
+      }
+      .tile {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-top: 4px solid var(--c);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 10px 8px 12px;
+          text-align: center;
+          display: flex;              /* label on top, count at the bottom, */
+          flex-direction: column;     /* so counts line up even if a label wraps */
+          align-items: center;
+          justify-content: space-between;
+      }
+      .tile.you { --c: var(--you); }
+      .tile.cpu { --c: var(--cpu); }
+      .tile.draw { --c: var(--draw); }
+      .tile .label {
+          display: block;
+          font-size: 0.78rem;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          color: var(--muted);
+      }
+      .tile .count {
+          display: inline-block;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 2.2rem;
+          font-weight: 700;
+          line-height: 1.15;
+          color: var(--c);
+          font-variant-numeric: tabular-nums;
+      }
+      .tile .count.bump { animation: bump 0.5s ease; }
+      @keyframes bump { 35% { transform: scale(1.3); } }
+      @media (max-width: 420px) {
+          .tile .label { font-size: 0.72rem; letter-spacing: 0.03em; }
+      }
+
+      /* ---------- Layout ---------- */
+      .layout {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 340px;
+          gap: 20px;
+          align-items: start;
+      }
+      .side { display: grid; gap: 20px; }
+      @media (max-width: 780px) {
+          .layout { grid-template-columns: minmax(0, 1fr); }
+      }
+
+      .card {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 20px 22px;
+      }
+      .card h2, .card h3 { font-family: "Space Grotesk", Arial, sans-serif; color: var(--heading); margin: 0; }
+      .card h2 { font-size: 1.35rem; }
+      .card h3 {
+          font-size: 1.05rem;
+          margin-bottom: 12px;
+          padding-bottom: 8px;
+          border-bottom: 2px solid var(--border);
+      }
+      @media (max-width: 520px) {
+          .card { padding: 16px; }
+      }
+
+      .play-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 18px;
+      }
+      .pill {
+          font-size: 0.8rem;
+          font-weight: 600;
+          padding: 4px 11px;
+          border-radius: 999px;
+          color: var(--c);
+          background: var(--t);
+      }
+      .pill.you { --c: var(--you); --t: var(--you-tint); }
+      .pill.cpu { --c: var(--cpu); --t: var(--cpu-tint); }
+
+      /* ---------- Board ---------- */
+      .board-area { container-type: inline-size; display: flex; justify-content: center; }
+      .ttt-wrap {
+          --line: 6px;
+          --cell: min(112px, calc((100vw - 150px) / 3));
+          display: grid;
+          grid-template-columns: 20px auto;
+          grid-template-rows: 20px auto;
+          gap: 6px;
+          margin-right: 26px; /* balances the row labels so the board itself sits centered */
+      }
+      @supports (width: 1cqw) {
+          .ttt-wrap { --cell: min(112px, calc((100cqw - 70px) / 3)); }
+      }
+      .col-labels {
+          grid-area: 1 / 2;
+          display: grid;
+          grid-template-columns: repeat(3, var(--cell));
+          column-gap: var(--line);
+      }
+      .row-labels {
+          grid-area: 2 / 1;
+          display: grid;
+          grid-template-rows: repeat(3, var(--cell));
+          row-gap: var(--line);
+      }
+      .col-labels span, .row-labels span {
+          display: grid;
+          place-items: center;
+          font-size: 0.8rem;
+          font-weight: 600;
+          color: var(--muted);
+      }
+
+      /* The grid lines are the board's background showing through the gaps. */
+      .ttt {
+          grid-area: 2 / 2;
+          display: grid;
+          grid-template-columns: repeat(3, var(--cell));
+          grid-template-rows: repeat(3, var(--cell));
+          gap: var(--line);
+          background: var(--grid);
+      }
+      .cell {
+          position: relative;
+          display: grid;
+          place-items: center;
+          margin: 0;
+          padding: 0;
+          border: 0;
+          background: var(--card);
+          font: inherit;
+          color: inherit;
+          cursor: default;
+          transition: background-color 0.15s;
+          -webkit-tap-highlight-color: transparent;
+      }
+      .ttt.your-turn .cell:not(.filled) { cursor: pointer; }
+      .ttt.your-turn .cell:not(.filled):hover { background: #fbf8ef; }
+      .ttt.thinking .cell { cursor: progress; }
+      .cell:focus-visible { outline: 3px solid var(--link); outline-offset: -3px; }
+      .cell.hint { box-shadow: inset 0 0 0 3px var(--heading); }
+      .ttt.won-you .cell.win { background: var(--you-tint); }
+      .ttt.won-cpu .cell.win { background: var(--cpu-tint); }
+
+      .mark { width: 76%; height: 76%; overflow: visible; transition: opacity 0.3s; }
+      .mark line, .mark circle {
+          fill: none;
+          stroke-width: 11;
+          stroke-linecap: round;
+          stroke-dasharray: var(--len) calc(var(--len) + 20);
+      }
+      .mark line { --len: 71; stroke: var(--you); }
+      .mark circle { --len: 170; stroke: var(--cpu); }
+      .mark.fresh line, .mark.fresh circle { animation: draw 0.2s ease-out both; }
+      .mark.fresh circle { animation-duration: 0.3s; }
+      .mark.fresh line + line { animation-delay: 0.15s; }
+      @keyframes draw { from { stroke-dashoffset: calc(var(--len) + 10); } to { stroke-dashoffset: 0; } }
+
+      .mark.ghost { opacity: 0; transition: opacity 0.12s; }
+      .ttt.your-turn .cell:not(.filled):hover .mark.ghost { opacity: 0.18; }
+      .ttt.won-you .cell:not(.win) .mark:not(.ghost),
+      .ttt.won-cpu .cell:not(.win) .mark:not(.ghost) { opacity: 0.3; }
+
+      /* Small move number in the corner of each filled square */
+      .cell .mv {
+          position: absolute;
+          top: 5px;
+          left: 7px;
+          font-size: 0.7rem;
+          font-weight: 600;
+          color: #aaa38f;
+          font-variant-numeric: tabular-nums;
+      }
+      .cell.last .mv { color: var(--heading); }
+
+      .status {
+          min-height: 1.5em;
+          margin: 18px 0 0;
+          text-align: center;
+          font-size: 1.05rem;
+          font-weight: 600;
+          color: var(--heading);
+      }
+      .status.you { color: var(--you); }
+      .status.cpu { color: var(--cpu); }
+      .status.draw { color: var(--draw); }
+      .status.thinking { color: var(--cpu); animation: pulse 0.9s ease-in-out infinite alternate; }
+      @keyframes pulse { from { opacity: 1; } to { opacity: 0.45; } }
+
+      .actions {
+          display: flex;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-top: 14px;
+      }
+      .btn {
+          font: inherit;
+          font-weight: 600;
+          font-size: 0.95rem;
+          padding: 9px 16px;
+          border-radius: 8px;
+          border: 1px solid transparent;
+          cursor: pointer;
+          transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+      }
+      .btn[hidden] { display: none; }
+      .btn:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+      .btn.primary { background: var(--heading); color: #fff; }
+      .btn.primary:hover { background: #2b4f7e; }
+      .btn.quiet { background: transparent; color: var(--muted); border-color: var(--border); }
+      .btn.quiet:hover { color: var(--text); border-color: #cbc3a6; }
+      .btn.quiet.armed { background: var(--you); border-color: var(--you); color: #fff; }
+
+      /* ---------- Randomness control ---------- */
+      .field-label { display: block; font-size: 0.9rem; font-weight: 500; margin-bottom: 6px; }
+      .slider-row { display: flex; align-items: center; gap: 12px; }
+      .slider-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--heading); cursor: pointer; }
+      .slider-row output {
+          min-width: 3.3em;
+          text-align: right;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 1.35rem;
+          font-weight: 700;
+          color: var(--heading);
+          font-variant-numeric: tabular-nums;
+      }
+      .hint { margin: 10px 0 0; font-size: 0.84rem; line-height: 1.45; color: var(--muted); }
+
+      /* ---------- Move list ---------- */
+      .moves-empty { margin: 0; font-size: 0.9rem; color: var(--muted); }
+      .moves-empty[hidden] { display: none; }
+      .moves {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          display: grid;
+          gap: 2px;
+      }
+      .move {
+          display: grid;
+          grid-template-columns: 1.6em 1.3em minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 6px;
+          padding: 5px 6px;
+          border-radius: 6px;
+          font-size: 0.92rem;
+      }
+      .move:hover { background: #f7f4ea; }
+      .move:last-child { background: #f3efe2; }
+      .mv-n { text-align: right; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .mv-mark { text-align: center; font-family: "Space Grotesk", Arial, sans-serif; font-weight: 700; }
+      .move.you .mv-mark { color: var(--you); }
+      .move.cpu .mv-mark { color: var(--cpu); }
+      .mv-at { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mv-at b { font-weight: 600; }
+      .tag {
+          font-size: 0.68rem;
+          font-weight: 600;
+          letter-spacing: 0.05em;
+          text-transform: uppercase;
+          padding: 2px 7px;
+          border-radius: 999px;
+      }
+      .tag.best { background: var(--cpu-tint); color: var(--cpu); }
+      .tag.random { background: #f4ebcf; color: #86681a; }
+
+      @media (prefers-reduced-motion: reduce) {
+          .mark.fresh line, .mark.fresh circle, .tile .count.bump, .status.thinking { animation: none; }
+      }
+    </style>
+</head>
+<body>
+  <nav class="top"><a href="index.html">&larr; PDUFOUR's AI ROOT</a></nav>
+
+  <header>
+    <h1>Tic Tac Toe</h1>
+    <p class="sub">You against the computer: a series of games, taking turns to go first.</p>
+    <div class="rule"></div>
+  </header>
+
+  <main>
+    <section class="scoreboard" aria-label="Score">
+      <div class="tile you"><span class="label">You (X)</span><span class="count" id="scoreYou">0</span></div>
+      <div class="tile draw"><span class="label">Draws</span><span class="count" id="scoreDraw">0</span></div>
+      <div class="tile cpu"><span class="label">Computer (O)</span><span class="count" id="scoreCpu">0</span></div>
+    </section>
+
+    <div class="layout">
+      <section class="card play" aria-labelledby="gameTitle">
+        <div class="play-head">
+          <h2 id="gameTitle">Game 1</h2>
+          <span class="pill you" id="starter">You move first</span>
+        </div>
+
+        <div class="board-area">
+          <div class="ttt-wrap">
+            <div class="col-labels" aria-hidden="true"><span>A</span><span>B</span><span>C</span></div>
+            <div class="row-labels" aria-hidden="true"><span>1</span><span>2</span><span>3</span></div>
+            <div class="ttt" id="board" role="group" aria-label="Board"></div>
+          </div>
+        </div>
+
+        <p class="status" id="status" role="status"></p>
+
+        <div class="actions">
+          <button type="button" class="btn primary" id="nextBtn" hidden>Next game</button>
+          <button type="button" class="btn quiet" id="resetBtn">Reset series</button>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card">
+          <h3>Computer randomness</h3>
+          <label for="randomPct" class="field-label">Chance each computer move is random</label>
+          <div class="slider-row">
+            <input type="range" id="randomPct" min="0" max="100" step="1" value="20" autocomplete="off">
+            <output id="randomOut" for="randomPct">20%</output>
+          </div>
+          <p class="hint">At 0% the computer always plays its best move and can't be beaten &mdash; the best you can do is draw. At 100% every move is random. A change applies from the computer's next move.</p>
+        </section>
+
+        <section class="card">
+          <h3>Moves this game</h3>
+          <p class="moves-empty" id="movesEmpty"></p>
+          <ol class="moves" id="moves"></ol>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    /* ---------- Game rules and the computer player (no page code here) ---------- */
+    const TicTacToe = (() => {
+      'use strict';
+
+      // Squares are numbered 0-8, left to right, top to bottom.
+      const LINES = [
+        [0, 1, 2], [3, 4, 5], [6, 7, 8],   // rows
+        [0, 3, 6], [1, 4, 7], [2, 5, 8],   // columns
+        [0, 4, 8], [2, 4, 6],              // diagonals
+      ];
+
+      /** The completed line through square i for player p, or null. */
+      function winningLine(board, i, p) {
+        return LINES.find(line => line.includes(i) && line.every(j => board[j] === p)) || null;
+      }
+
+      function emptyCells(board) {
+        const cells = [];
+        for (let i = 0; i < 9; i++) if (!board[i]) cells.push(i);
+        return cells;
+      }
+
+      // Exhaustive search. Scores are from the mover's point of view: 0 is a draw with
+      // best play; a win scores 1 + the number of empty squares left, so quicker wins
+      // score higher; a loss scores the negative of that.
+      const memo = new Map();
+
+      function moveScore(board, i, p) {
+        board[i] = p;
+        const left = board.filter(v => !v).length;
+        let score;
+        if (winningLine(board, i, p)) score = left + 1;
+        else if (left === 0) score = 0;
+        else score = -positionScore(board, 3 - p);
+        board[i] = 0;
+        return score;
+      }
+
+      function positionScore(board, p) {
+        const key = board.join('') + p;
+        let score = memo.get(key);
+        if (score === undefined) {
+          score = -Infinity;
+          for (const i of emptyCells(board)) score = Math.max(score, moveScore(board, i, p));
+          memo.set(key, score);
+        }
+        return score;
+      }
+
+      /** Every move for player p that scores as well as any other. */
+      function bestMoves(board, p) {
+        const b = board.slice();
+        let best = -Infinity, moves = [];
+        for (const i of emptyCells(b)) {
+          const score = moveScore(b, i, p);
+          if (score > best) { best = score; moves = [i]; }
+          else if (score === best) moves.push(i);
+        }
+        return moves;
+      }
+
+      const pick = (list, rand) => list[Math.floor(rand() * list.length)];
+
+      /**
+       * The computer's move for player p. With probability randomPct/100 it picks any
+       * empty square at random; otherwise it plays a best move, preferring the center
+       * or a corner when several moves are equally good.
+       */
+      function chooseMove(board, p, randomPct, rand = Math.random) {
+        if (rand() * 100 < randomPct) return { cell: pick(emptyCells(board), rand), kind: 'random' };
+        const best = bestMoves(board, p);
+        const strong = best.filter(i => i % 2 === 0);   // 0, 2, 6, 8 are corners; 4 is the center
+        return { cell: pick(strong.length ? strong : best, rand), kind: 'best' };
+      }
+
+      return { winningLine, emptyCells, bestMoves, chooseMove };
+    })();
+  </script>
+
+  <script>
+    /* ---------- The page: board, scoreboard, move list and controls ---------- */
+    (() => {
+      'use strict';
+      const { winningLine, chooseMove } = TicTacToe;
+
+      const YOU = 1, CPU = 2;           // you are X, the computer is O
+      const THINK_MS = 550;             // pause before the computer moves
+      const PLACE = ['top left', 'top middle', 'top right', 'middle left', 'center',
+                     'middle right', 'bottom left', 'bottom middle', 'bottom right'];
+      const coord = i => 'ABC'[i % 3] + (Math.floor(i / 3) + 1);
+
+      const X_SVG = '<svg class="mark x" viewBox="0 0 100 100" aria-hidden="true">'
+                  + '<line x1="25" y1="25" x2="75" y2="75"/><line x1="75" y1="25" x2="25" y2="75"/></svg>';
+      const O_SVG = '<svg class="mark o" viewBox="0 0 100 100" aria-hidden="true">'
+                  + '<circle cx="50" cy="50" r="27" transform="rotate(-90 50 50)"/></svg>';
+      const GHOST = X_SVG.replace('mark x', 'mark x ghost');
+
+      const $ = id => document.getElementById(id);
+      const ui = {
+        board: $('board'), status: $('status'), moves: $('moves'), movesEmpty: $('movesEmpty'),
+        title: $('gameTitle'), starter: $('starter'), next: $('nextBtn'), reset: $('resetBtn'),
+        slider: $('randomPct'), sliderOut: $('randomOut'),
+        count: { you: $('scoreYou'), cpu: $('scoreCpu'), draw: $('scoreDraw') },
+      };
+
+      const score = { you: 0, cpu: 0, draw: 0 };
+      let game = 0;          // 1-based game number in the series
+      let board = [];        // 9 squares: 0 empty, YOU or CPU
+      let moves = [];        // { who, cell, kind } in the order played
+      let turn = YOU;
+      let result = null;     // null while playing, then 'you' | 'cpu' | 'draw'
+      let line = null;       // the winning squares, if any
+      let timer = null;
+
+      const cells = Array.from({ length: 9 }, (_, i) => {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'cell';
+        cell.addEventListener('click', () => humanMove(i));
+        ui.board.appendChild(cell);
+        return cell;
+      });
+
+      function startGame(n) {
+        clearTimeout(timer);
+        game = n;
+        board = Array(9).fill(0);
+        moves = [];
+        result = null;
+        line = null;
+        turn = n % 2 === 1 ? YOU : CPU;   // you start odd-numbered games, the computer even ones
+        cells.forEach(cell => {
+          cell.classList.remove('filled', 'win', 'last', 'hint');
+          cell.innerHTML = GHOST;
+        });
+        render();
+        if (turn === CPU) computerTurn();
+      }
+
+      function humanMove(i) {
+        if (result || turn !== YOU || board[i]) return;
+        place(i, YOU, null);
+      }
+
+      function computerTurn() {
+        render();
+        timer = setTimeout(() => {
+          const { cell, kind } = chooseMove(board, CPU, Number(ui.slider.value));
+          place(cell, CPU, kind);
+        }, THINK_MS);
+      }
+
+      function place(i, who, kind) {
+        board[i] = who;
+        moves.push({ who, cell: i, kind });
+
+        const cell = cells[i];
+        cell.classList.add('filled');
+        cell.innerHTML = (who === YOU ? X_SVG : O_SVG) + `<span class="mv">${moves.length}</span>`;
+        cell.firstChild.classList.add('fresh');   // only the new mark animates in
+
+        line = winningLine(board, i, who);
+        if (line || moves.length === 9) {
+          result = line ? (who === YOU ? 'you' : 'cpu') : 'draw';
+          score[result]++;
+          bump(ui.count[result]);
+          render();
+          if (ui.board.contains(document.activeElement)) ui.next.focus();
+          return;
+        }
+        turn = who === YOU ? CPU : YOU;
+        if (turn === CPU) computerTurn(); else render();
+      }
+
+      function render() {
+        const over = result !== null;
+        const yourTurn = !over && turn === YOU;
+        const thinking = !over && turn === CPU;
+
+        for (const k in score) ui.count[k].textContent = score[k];
+
+        const youStarted = game % 2 === 1;
+        ui.title.textContent = `Game ${game}`;
+        ui.starter.textContent = youStarted ? 'You move first' : 'Computer moves first';
+        ui.starter.className = 'pill ' + (youStarted ? 'you' : 'cpu');
+
+        ui.board.className = 'ttt'
+          + (yourTurn ? ' your-turn' : '')
+          + (thinking ? ' thinking' : '')
+          + (result === 'you' || result === 'cpu' ? ' won-' + result : '');
+        ui.board.setAttribute('aria-busy', String(thinking));
+
+        const lastCell = moves.length ? moves[moves.length - 1].cell : -1;
+        cells.forEach((cell, i) => {
+          cell.classList.toggle('win', !!line && line.includes(i));
+          cell.classList.toggle('last', i === lastCell);
+          const what = board[i] === YOU ? 'X (you)' : board[i] === CPU ? 'O (computer)' : 'empty';
+          cell.setAttribute('aria-label', `${coord(i)}, ${PLACE[i]}: ${what}`);
+          cell.setAttribute('aria-disabled', String(!yourTurn || !!board[i]));
+        });
+
+        let text, tone = '';
+        if (result === 'you') { text = `You win game ${game}!`; tone = 'you'; }
+        else if (result === 'cpu') { text = `The computer wins game ${game}.`; tone = 'cpu'; }
+        else if (result === 'draw') { text = `Game ${game} is a draw.`; tone = 'draw'; }
+        else if (thinking) { text = 'Computer is thinking…'; tone = 'thinking'; }
+        else text = moves.length ? 'Your move.' : 'Your move: click any square.';
+        ui.status.textContent = text;
+        ui.status.className = 'status ' + tone;
+
+        ui.movesEmpty.hidden = moves.length > 0;
+        ui.movesEmpty.textContent = youStarted ? 'No moves yet. You go first.' : 'No moves yet. The computer goes first.';
+        ui.moves.innerHTML = moves.map((m, k) => {
+          const you = m.who === YOU;
+          const tag = !m.kind ? '<span></span>'
+            : m.kind === 'random' ? '<span class="tag random" title="Square picked at random">random</span>'
+            : '<span class="tag best" title="Best move, found by checking every possible continuation">best</span>';
+          return `<li class="move ${you ? 'you' : 'cpu'}" data-cell="${m.cell}">`
+            + `<span class="mv-n">${k + 1}.</span>`
+            + `<span class="mv-mark">${you ? 'X' : 'O'}</span>`
+            + `<span class="mv-at" title="${PLACE[m.cell]}">${you ? 'You' : 'Computer'} &rarr; <b>${coord(m.cell)}</b></span>`
+            + tag + '</li>';
+        }).join('');
+
+        ui.next.hidden = !over;
+        if (over) {
+          const n = game + 1;
+          ui.next.textContent = `Play game ${n} (${n % 2 === 1 ? 'you start' : 'computer starts'})`;
+        }
+      }
+
+      function bump(node) {
+        node.classList.remove('bump');
+        void node.offsetWidth;   // restart the animation
+        node.classList.add('bump');
+      }
+
+      // Hovering a move in the list outlines its square on the board.
+      ui.moves.addEventListener('mouseover', e => {
+        const item = e.target.closest('li[data-cell]');
+        const target = item ? Number(item.dataset.cell) : -1;
+        cells.forEach((cell, i) => cell.classList.toggle('hint', i === target));
+      });
+      ui.moves.addEventListener('mouseleave', () => cells.forEach(cell => cell.classList.remove('hint')));
+
+      const showPct = () => { ui.sliderOut.textContent = ui.slider.value + '%'; };
+      ui.slider.addEventListener('input', showPct);
+      showPct();
+
+      ui.next.addEventListener('click', () => startGame(game + 1));
+
+      // Reset asks for a second click once there is something to lose.
+      let armed = false, armTimer = null;
+      function disarm() {
+        armed = false;
+        clearTimeout(armTimer);
+        ui.reset.textContent = 'Reset series';
+        ui.reset.classList.remove('armed');
+      }
+      ui.reset.addEventListener('click', () => {
+        const somethingToLose = game > 1 || moves.length > 0;
+        if (somethingToLose && !armed) {
+          armed = true;
+          ui.reset.textContent = 'Click again to reset';
+          ui.reset.classList.add('armed');
+          armTimer = setTimeout(disarm, 3000);
+          return;
+        }
+        disarm();
+        score.you = score.cpu = score.draw = 0;
+        startGame(1);
+      });
+
+      startGame(1);
+    })();
+  </script>
+</body>
+</html>
