@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>VR remote tester</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #eee; font-family: system-ui, sans-serif; }
+  #hdr { position: absolute; top: 0; left: 0; right: 0; z-index: 5; padding: 8px 10px; background: rgba(20,30,45,.92); font-size: 14px; line-height: 1.35; }
+  #log { position: absolute; top: 118px; left: 0; right: 0; bottom: 0; z-index: 4; margin: 0; padding: 8px 10px;
+         overflow: auto; white-space: pre-wrap; font: 13px ui-monospace, monospace; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hdr">
+  <b>VR remote tester.</b> Press each remote button (and push the joystick each way); every signal the browser receives
+  is listed below, newest first. Then switch the remote's mode and repeat. Finally press <b>ENTER VR</b>, put the phone
+  in the headset, and press the buttons again &ndash; the list is shown on a panel in front of you.
+</div>
+<pre id="log"></pre>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+/* ---------- Log: on screen outside VR, on a panel inside VR ---------- */
+const lines = [];
+const logEl = document.getElementById('log');
+function log(msg) {
+  lines.push(`${(performance.now() / 1000).toFixed(1)}s  ${msg}`);
+  if (lines.length > 300) lines.shift();
+  logEl.textContent = lines.slice().reverse().join('\n');
+  drawPanel();
+}
+
+/* ---------- Keyboard (many remotes send key presses) ---------- */
+for (const type of ['keydown', 'keyup']) {
+  addEventListener(type, e => {
+    if (type === 'keydown' && e.repeat) return;
+    log(`KEY ${type === 'keydown' ? 'down' : 'up  '}  key="${e.key}"  code=${e.code}  keyCode=${e.keyCode}`);
+  });
+}
+
+/* ---------- Mouse / touch (mouse mode moves a pointer) ---------- */
+let lastMove = 0;
+addEventListener('pointerdown', e => log(`POINTER down  type=${e.pointerType}  button=${e.button}  at ${e.clientX | 0},${e.clientY | 0}`));
+addEventListener('pointerup', e => log(`POINTER up    type=${e.pointerType}  button=${e.button}`));
+addEventListener('pointermove', e => {
+  const now = performance.now();
+  if (now - lastMove > 400) { lastMove = now; log(`POINTER move  type=${e.pointerType}  at ${e.clientX | 0},${e.clientY | 0}`); }
+});
+addEventListener('wheel', e => log(`WHEEL  deltaY=${e.deltaY.toFixed(0)}  deltaX=${e.deltaX.toFixed(0)}`));
+addEventListener('contextmenu', e => { e.preventDefault(); log('CONTEXT-MENU (right click / long press)'); });
+
+/* ---------- Page focus (to see whether VR mode takes focus away) ---------- */
+addEventListener('focus', () => log('page FOCUS gained'));
+addEventListener('blur', () => log('page FOCUS lost'));
+document.addEventListener('visibilitychange', () => log(`page ${document.visibilityState.toUpperCase()}`));
+
+/* ---------- Gamepad (game mode often appears as a gamepad) ---------- */
+addEventListener('gamepadconnected', e => log(`GAMEPAD connected #${e.gamepad.index}: "${e.gamepad.id}"  mapping=${e.gamepad.mapping || 'none'}  ${e.gamepad.buttons.length} buttons, ${e.gamepad.axes.length} axes`));
+addEventListener('gamepaddisconnected', e => log(`GAMEPAD disconnected #${e.gamepad.index}`));
+const prev = {};                                   // previous state per pad, to log only changes
+function pollPad(tag, pad) {
+  if (!pad) return;
+  const p = prev[tag] || (prev[tag] = { b: [], a: [] });
+  pad.buttons.forEach((b, i) => {
+    const down = b.pressed || b.value > 0.5;
+    if (down !== !!p.b[i]) log(`${tag} button ${i} ${down ? 'DOWN' : 'up'}  (value ${b.value.toFixed(2)})`);
+    p.b[i] = down;
+  });
+  pad.axes.forEach((v, i) => {
+    const zone = v > 0.5 ? 1 : v < -0.5 ? -1 : 0;   // log when a stick crosses half-way
+    if (zone !== (p.a[i] || 0)) log(`${tag} axis ${i} -> ${zone === 0 ? 'centre' : zone > 0 ? '+' : '-'}  (${v.toFixed(2)})`);
+    p.a[i] = zone;
+  });
+}
+
+/* ---------- A simple VR scene with a readable panel ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x202833);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0, 1.6, 0);
+scene.add(camera);
+scene.add(new THREE.GridHelper(20, 20, 0x6688aa, 0x334455));
+
+const pc = document.createElement('canvas'); pc.width = 1024; pc.height = 768;
+const pTex = new THREE.CanvasTexture(pc); pTex.colorSpace = THREE.SRGBColorSpace;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.2), new THREE.MeshBasicMaterial({ map: pTex }));
+panel.position.set(0, 1.6, -1.8);
+scene.add(panel);
+function drawPanel() {
+  const g = pc.getContext('2d');
+  g.fillStyle = '#14202d'; g.fillRect(0, 0, 1024, 768);
+  g.fillStyle = '#ffd27a'; g.font = 'bold 40px system-ui, sans-serif';
+  g.fillText('Remote tester — newest first', 30, 56);
+  g.font = '30px ui-monospace, monospace';
+  lines.slice(-17).reverse().forEach((l, k) => {
+    g.fillStyle = k === 0 ? '#7dffa8' : '#e8eef2';
+    g.fillText(l.length > 56 ? l.slice(0, 55) + '…' : l, 30, 112 + k * 38);
+  });
+  pTex.needsUpdate = true;
+}
+
+/* ---------- WebXR input (headset button / screen tap arrive as "select") ---------- */
+renderer.xr.addEventListener('sessionstart', () => {
+  const s = renderer.xr.getSession();
+  log('VR session STARTED');
+  const describe = src => `mode=${src.targetRayMode} hand=${src.handedness} profiles=[${src.profiles.join(', ')}] gamepad=${src.gamepad ? 'yes' : 'no'}`;
+  for (const src of s.inputSources) log(`XR input present: ${describe(src)}`);
+  s.addEventListener('inputsourceschange', e => {
+    e.added.forEach(src => log(`XR input added: ${describe(src)}`));
+    e.removed.forEach(src => log(`XR input removed: mode=${src.targetRayMode}`));
+  });
+  for (const n of ['selectstart', 'select', 'selectend', 'squeezestart', 'squeeze', 'squeezeend'])
+    s.addEventListener(n, e => log(`XR ${n.toUpperCase()}  (from ${e.inputSource.targetRayMode})`));
+});
+renderer.xr.addEventListener('sessionend', () => { log('VR session ENDED'); camera.position.set(0, 1.6, 0); camera.rotation.set(0, 0, 0); });
+
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+renderer.setAnimationLoop(() => {
+  for (const pad of (navigator.getGamepads ? navigator.getGamepads() : [])) if (pad) pollPad(`GAMEPAD#${pad.index}`, pad);
+  const s = renderer.xr.getSession();
+  if (s) [...s.inputSources].forEach((src, i) => { if (src.gamepad) pollPad(`XR-PAD#${i}`, src.gamepad); });
+  renderer.render(scene, camera);
+});
+
+log('Ready. Press a button on the remote. (A gamepad only shows up after its first button press.)');
+</script>
+</body>
+</html>
