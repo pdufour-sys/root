@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Kudu Gallery Tic-Tac-Toe (WebXR / Cardboard)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+  #credits { margin-top: 6px; } #credits summary { cursor: pointer; color: #ffd27a; }
+  #credits ol { margin: 4px 0 0 18px; padding: 0; max-height: 40vh; overflow: auto; } #credits a { color: #9fd8ff; }
+  #info { position: absolute; top: 8px; left: 8px; z-index: 10; color: #fff; background: rgba(0,0,0,.55);
+          padding: 6px 10px; border-radius: 6px; font-size: 13px; max-width: 70vw; line-height: 1.35; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">
+  Drag to look around &middot; tap a square to play.<br>
+  For the headset: press <b>ENTER VR</b>, then put the phone in the viewer.
+  In VR, look at a square and tap the headset button &ndash; or just keep looking at it for about a second.
+  <details id="credits"><summary>Photo credits (Wikimedia Commons)</summary><ol id="creditList"></ol></details>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* =========================================================================
+   Constants (metres; the room is a 24-foot cube)
+   ========================================================================= */
+const FT = 0.3048;
+const ROOM = 24 * FT;              // 7.315 m
+const HALF = ROOM / 2;
+const EYE = 1.65;                  // eye height outside VR
+const TABLE_Y = 0.80;              // table-top surface height
+const TABLE_Z = -1.15;             // table centre, straight ahead
+const CELL = 0.30;                 // tic-tac-toe cell size
+const DWELL_SECONDS = 1.3;         // gaze-and-hold time to select
+const ROBOT_MISTAKE_RATE = 0.25;   // 0 = unbeatable robot
+const GRAVITY = 9.8 * 0.7;         // slightly slowed so drops are visible
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* =========================================================================
+   Renderer, scene, camera
+   ========================================================================= */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0, EYE, 0);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.25;
+
+/* =========================================================================
+   Audio (all sounds are synthesised; nothing to download)
+   ========================================================================= */
+const listener = new THREE.AudioListener();
+camera.add(listener);
+const actx = listener.context;
+let audioStarted = false;
+
+function makeBuffer(dur, f) {
+  const sr = actx.sampleRate, n = Math.floor(dur * sr);
+  const b = actx.createBuffer(1, n, sr), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = f(i / sr);
+  return b;
+}
+function makeTones(notes, wave = 'square', vol = 0.25) {
+  const starts = []; let acc = 0;
+  for (const n of notes) { starts.push(acc); acc += n[1]; }
+  return makeBuffer(acc + 0.05, t => {
+    let k = starts.length - 1;
+    while (k > 0 && t < starts[k]) k--;
+    const [f, d] = notes[k], lt = t - starts[k];
+    if (lt > d) return 0;
+    const env = Math.min(1, lt / 0.01) * Math.min(1, (d - lt) / 0.03);
+    const ph = 2 * Math.PI * f * lt;
+    const s = wave === 'square' ? (Math.sin(ph) > 0 ? 1 : -1) * 0.5 + Math.sin(ph) * 0.5 : Math.sin(ph);
+    return s * env * vol;
+  });
+}
+const SND = {
+  thud: makeBuffer(0.45, t =>
+      0.8 * Math.sin(2 * Math.PI * (95 + 40 * Math.exp(-t * 30)) * t) * Math.exp(-t * 14)
+    + 0.35 * (Math.random() * 2 - 1) * Math.exp(-t * 60)
+    + 0.25 * Math.sin(2 * Math.PI * 820 * t) * Math.exp(-t * 45)),
+  think:  makeTones([[660, .08], [880, .08], [740, .10]]),
+  hello:  makeTones([[523, .09], [784, .09], [659, .14]]),
+  happy:  makeTones([[523, .10], [659, .10], [784, .10], [1047, .28]]),
+  sad:    makeTones([[440, .18], [392, .18], [330, .18], [262, .40]], 'sine', 0.4),
+  bells:  makeTones([[784, .12], [988, .12], [1175, .12], [1568, .35]], 'sine', 0.35),
+  draw:   makeTones([[500, .14], [0.001, .06], [500, .14]], 'sine', 0.3),
+  hum:    makeBuffer(2.0, t => 0.12 * (Math.sin(2 * Math.PI * 55 * t) + 0.5 * Math.sin(2 * Math.PI * 110 * t)
+                                       + 0.2 * Math.sin(2 * Math.PI * 165 * t))
+                               * (0.75 + 0.25 * Math.sin(2 * Math.PI * 0.5 * t))),
+};
+// One-shot spatial sound attached to an object (so it comes from that spot in the room)
+function playAt(buffer, obj, vol = 1) {
+  if (!audioStarted) return;
+  const a = new THREE.PositionalAudio(listener);
+  a.setBuffer(buffer); a.setRefDistance(1.2); a.setRolloffFactor(1.2); a.setVolume(vol);
+  a.onEnded = function () { this.isPlaying = false; this.gain.disconnect(); if (this.parent) this.parent.remove(this); };
+  obj.add(a);
+  a.play();
+}
+
+/* =========================================================================
+   Procedural textures
+   ========================================================================= */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function makeFloorTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d'), rnd = mulberry32(99);
+  g.fillStyle = '#3b2a1c'; g.fillRect(0, 0, 512, 512);
+  for (let r = 0; r < 8; r++) {
+    const y = r * 64; let x = -rnd() * 200;
+    while (x < 512) {
+      const len = 150 + rnd() * 220;
+      g.fillStyle = `hsl(${26 + rnd() * 8},${30 + rnd() * 12}%,${32 + rnd() * 12}%)`;
+      g.fillRect(x, y + 1, len, 62);
+      g.strokeStyle = 'rgba(40,25,15,0.25)'; g.lineWidth = 1;
+      for (let k = 0; k < 5; k++) {
+        const gy = y + 8 + rnd() * 48;
+        g.beginPath(); g.moveTo(x, gy); g.bezierCurveTo(x + len * .3, gy + rnd() * 6 - 3, x + len * .7, gy + rnd() * 6 - 3, x + len, gy); g.stroke();
+      }
+      x += len + 2;
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 4);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+function makeBlob(radius, opacity) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, `rgba(0,0,0,${opacity})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+
+/* =========================================================================
+   Room: sky-blue walls, light-yellow ceiling, wood floor, ceiling lights
+   ========================================================================= */
+const wallMat  = new THREE.MeshStandardMaterial({ color: 0x87ceeb, roughness: 0.95, side: THREE.BackSide });
+const ceilMat  = new THREE.MeshStandardMaterial({ color: 0xfff3a8, roughness: 0.95, side: THREE.BackSide });
+const floorMat = new THREE.MeshStandardMaterial({ map: makeFloorTexture(), roughness: 0.8, side: THREE.BackSide });
+const room = new THREE.Mesh(new THREE.BoxGeometry(ROOM, ROOM, ROOM),
+  [wallMat, wallMat, ceilMat, floorMat, wallMat, wallMat]);   // +x, -x, +y(ceiling), -y(floor), +z, -z
+room.position.y = HALF;
+scene.add(room);
+
+scene.add(new THREE.HemisphereLight(0xfff8e0, 0x6b5a48, 0.45));
+const fixtureMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2c0, emissiveIntensity: 2.5 });
+for (const [x, z] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8], [0, 0]]) {
+  const L = new THREE.PointLight(0xfff0d0, 6, 0, 1.2);
+  L.position.set(x, ROOM - 0.35, z);
+  scene.add(L);
+  const fx = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.08, 32), fixtureMat);
+  fx.position.set(x, ROOM - 0.04, z);
+  scene.add(fx);
+}
+
+/* ---------- Greater kudu photographs: two per wall ----------
+   Photos are freely licensed images from Wikimedia Commons, found by search when the page loads.
+   Each frame has a plaque crediting the photographer and licence, as the licences require.
+   To always show particular photos, put their Commons file titles in PINNED_TITLES, e.g.
+     'File:Some greater kudu photo.jpg'   (the titles appear under "Photo credits" on screen) */
+const PINNED_TITLES = [];
+const PHOTO_SEARCHES = [
+  'Tragelaphus strepsiceros incategory:Quality_images filetype:bitmap',
+  '"greater kudu" filetype:bitmap',
+  'Tragelaphus strepsiceros filetype:bitmap',
+];
+const REJECT_TITLE = /\b(map|range|distribution|skull|horns?|stamp|drawing|illustration|museum|mounted|taxiderm\w*|skeleton|logo|coin|painting|engraving|lithograph|trophy)\b/i;
+const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
+
+const frameMat = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.3 });
+const WALLS = [
+  { at: o => new THREE.Vector3(o, 2.1, -HALF + 0.03), rot: 0 },             // front
+  { at: o => new THREE.Vector3(HALF - 0.03, 2.1, o),  rot: -Math.PI / 2 },  // right
+  { at: o => new THREE.Vector3(-o, 2.1, HALF - 0.03), rot: Math.PI },       // back
+  { at: o => new THREE.Vector3(-HALF + 0.03, 2.1, -o), rot: Math.PI / 2 },  // left
+];
+
+function textTexture(lines, w, h, { bg = '#2b2118', fg = '#f3e6c8', size = 34 } = {}) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+  lines.forEach((line, k) => {
+    g.font = `${k === 0 ? 'bold ' : ''}${size}px system-ui, sans-serif`;
+    let txt = line;
+    while (g.measureText(txt).width > w - 30 && txt.length > 4) txt = txt.slice(0, -2);
+    if (txt !== line) txt = txt.slice(0, -1) + '…';
+    g.fillText(txt, w / 2, h * (k + 1) / (lines.length + 1));
+  });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// (Re)build one framed photo: picture, gilt frame, and a credit plaque underneath
+function buildFrame(group, map, w, h, plaqueLines) {
+  group.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+  group.clear();
+  group.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, roughness: 0.6 })));
+  const t = 0.07, d = 0.05;
+  for (const [fw, fh, x, y] of [[w + 2 * t, t, 0, h / 2 + t / 2], [w + 2 * t, t, 0, -h / 2 - t / 2], [t, h, -w / 2 - t / 2, 0], [t, h, w / 2 + t / 2, 0]]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(fw, fh, d), frameMat);
+    b.position.set(x, y, d / 2 - 0.01);
+    group.add(b);
+  }
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.14),
+    new THREE.MeshStandardMaterial({ map: textTexture(plaqueLines, 1024, 130, { size: 32 }), roughness: 0.8 }));
+  plaque.position.set(0, -h / 2 - t - 0.12, 0.005);
+  group.add(plaque);
+}
+
+const photoFrames = [];
+for (let i = 0; i < 8; i++) {
+  const wall = WALLS[Math.floor(i / 2)], offset = (i % 2 === 0) ? -1.7 : 1.7;
+  const g = new THREE.Group();
+  g.position.copy(wall.at(offset)); g.rotation.y = wall.rot;
+  scene.add(g);
+  buildFrame(g, textTexture(['Loading photo…'], 512, 384, { bg: '#55606a', fg: '#e8eef2', size: 40 }), 1.8, 1.35, ['Greater kudu', '']);
+  photoFrames.push(g);
+}
+
+// Turn Commons' HTML credit strings into plain text without ever attaching them to the page
+const plainText = html => (new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim();
+
+async function commonsQuery(params) {
+  const q = new URLSearchParams({
+    action: 'query', format: 'json', origin: '*', prop: 'imageinfo',
+    iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280',
+    iiextmetadatafilter: 'Artist|LicenseShortName', ...params,
+  });
+  const r = await fetch(`${COMMONS_API}?${q}`);
+  if (!r.ok) throw new Error(`Commons API HTTP ${r.status}`);
+  const j = await r.json();
+  return Object.values((j.query && j.query.pages) || {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+}
+function usablePhoto(p) {
+  const ii = p.imageinfo && p.imageinfo[0];
+  if (!ii || !/image\/(jpeg|png|webp)/.test(ii.mime)) return false;
+  if (ii.width < 1200 || REJECT_TITLE.test(p.title)) return false;
+  const aspect = ii.width / ii.height;
+  return aspect >= 1.15 && aspect <= 2.0;            // landscape photos fit the frames best
+}
+async function findKuduPhotos(n) {
+  if (PINNED_TITLES.length) return (await commonsQuery({ titles: PINNED_TITLES.join('|') })).filter(p => p.imageinfo);
+  const chosen = [], seen = new Set();
+  for (const search of PHOTO_SEARCHES) {
+    const pages = await commonsQuery({ generator: 'search', gsrsearch: search, gsrnamespace: '6', gsrlimit: '50' });
+    for (const p of pages) {
+      if (chosen.length >= n) break;
+      if (!seen.has(p.title) && usablePhoto(p)) { seen.add(p.title); chosen.push(p); }
+    }
+    if (chosen.length >= n) break;
+  }
+  return chosen;
+}
+function addCredit(info) {
+  const list = document.getElementById('creditList');
+  const li = document.createElement('li');
+  const a = document.createElement('a');
+  a.textContent = info.title.replace(/^File:/, '');
+  if (/^https:\/\/commons\.wikimedia\.org\//.test(info.page)) { a.href = info.page; a.target = '_blank'; a.rel = 'noopener'; }
+  li.append(a, document.createTextNode(` — ${info.artist}, ${info.license}`));
+  list.appendChild(li);
+}
+async function loadKuduPhotos() {
+  const failTex = msg => textTexture([msg], 512, 384, { bg: '#55606a', fg: '#e8eef2', size: 34 });
+  let photos = [];
+  try { photos = await findKuduPhotos(photoFrames.length); }
+  catch (e) {
+    console.warn(e);
+    photoFrames.forEach(g => buildFrame(g, failTex('Photos unavailable (offline?)'), 1.8, 1.35, ['Greater kudu', '']));
+    return;
+  }
+  const loader = new THREE.TextureLoader();          // requests images with crossOrigin="anonymous"
+  photoFrames.forEach((g, i) => {
+    const p = photos[i];
+    if (!p) { buildFrame(g, failTex('No photo found'), 1.8, 1.35, ['Greater kudu', '']); return; }
+    const ii = p.imageinfo[0], em = ii.extmetadata || {};
+    const info = {
+      title: p.title, page: ii.descriptionurl || '',
+      artist: plainText(em.Artist && em.Artist.value) || 'Unknown photographer',
+      license: plainText(em.LicenseShortName && em.LicenseShortName.value) || 'see file page',
+    };
+    const url = ii.thumburl || ii.url;
+    const pw = ii.thumbwidth || ii.width, ph = ii.thumbheight || ii.height;
+    loader.load(url, tex => {
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      const aspect = pw / ph, maxW = 1.9, maxH = 1.35;
+      const w = aspect > maxW / maxH ? maxW : maxH * aspect, h = w / aspect;
+      buildFrame(g, tex, w, h, [`Greater kudu — photo: ${info.artist}`, `${info.license} · Wikimedia Commons`]);
+      addCredit(info);
+    }, undefined, () => buildFrame(g, failTex('Photo failed to load'), 1.8, 1.35, ['Greater kudu', '']));
+  });
+}
+loadKuduPhotos();
+
+/* =========================================================================
+   The 8-foot robot, standing to your right
+   ========================================================================= */
+const metal  = new THREE.MeshStandardMaterial({ color: 0xb8c4cc, metalness: 0.7, roughness: 0.3 });
+const dark   = new THREE.MeshStandardMaterial({ color: 0x2e3a44, metalness: 0.5, roughness: 0.5 });
+const accent = new THREE.MeshStandardMaterial({ color: 0xff8a3d, metalness: 0.3, roughness: 0.4 });
+const eyeMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0x40e0ff, emissiveIntensity: 3 });
+
+const robot = (() => {
+  const R = new THREE.Group();
+  const add = (geo, mat, x, y, z, parent = R) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  for (const sx of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.3, 0.12, 0.46), dark, sx * 0.2, 0.06, 0.06);
+    add(new THREE.CylinderGeometry(0.095, 0.11, 0.52, 20), metal, sx * 0.2, 0.38, 0);
+    add(new THREE.SphereGeometry(0.13, 20, 14), accent, sx * 0.2, 0.66, 0);
+    add(new THREE.CylinderGeometry(0.12, 0.10, 0.46, 20), metal, sx * 0.2, 0.90, 0);
+  }
+  add(new THREE.BoxGeometry(0.62, 0.2, 0.36), dark, 0, 1.13, 0);
+  const torso = add(new THREE.BoxGeometry(0.82, 0.76, 0.46), metal, 0, 1.6, 0);
+  add(new THREE.BoxGeometry(0.46, 0.3, 0.02), dark, 0, 1.66, 0.235);
+  add(new THREE.BoxGeometry(0.30, 0.04, 0.02), accent, 0, 1.56, 0.25);
+  const chestLights = [0xff4040, 0x40ff70, 0x4090ff].map((col, k) =>
+    add(new THREE.SphereGeometry(0.03, 12, 8),
+        new THREE.MeshStandardMaterial({ color: 0x111111, emissive: col, emissiveIntensity: 1.5 }), -0.12 + k * 0.12, 1.70, 0.25));
+  const arms = {};
+  for (const sx of [-1, 1]) {
+    add(new THREE.SphereGeometry(0.15, 20, 14), accent, sx * 0.52, 1.88, 0);
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.55, 1.88, 0); R.add(pivot);
+    add(new THREE.CylinderGeometry(0.08, 0.08, 0.5, 16), metal, 0, -0.30, 0, pivot);
+    add(new THREE.SphereGeometry(0.095, 16, 12), dark, 0, -0.58, 0, pivot);
+    add(new THREE.CylinderGeometry(0.07, 0.075, 0.45, 16), metal, 0, -0.83, 0, pivot);
+    add(new THREE.BoxGeometry(0.14, 0.17, 0.11), dark, 0, -1.12, 0, pivot);
+    arms[sx] = pivot;
+  }
+  add(new THREE.CylinderGeometry(0.08, 0.1, 0.14, 16), dark, 0, 2.04, 0);
+  const head = new THREE.Group(); head.position.set(0, 2.1, 0); head.rotation.order = 'YXZ'; R.add(head);
+  add(new THREE.BoxGeometry(0.46, 0.28, 0.38), metal, 0, 0.14, 0, head);       // top of head at 2.38 m
+  const visor = add(new THREE.BoxGeometry(0.36, 0.075, 0.02), eyeMat, 0, 0.16, 0.195, head);
+  for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 16), accent, sx * 0.25, 0.14, 0, head).rotation.z = Math.PI / 2;
+  add(new THREE.CylinderGeometry(0.008, 0.008, 0.03, 8), dark, 0, 0.29, 0, head);
+  add(new THREE.SphereGeometry(0.022, 12, 8),
+      new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2020, emissiveIntensity: 2 }), 0, 0.316, 0, head); // top ≈ 2.44 m = 8 ft
+
+  R.position.set(1.9, 0, -0.5);
+  R.lookAt(0, 0, 0);                   // face the centre of the room (you)
+  scene.add(R);
+  const shadow = makeBlob(0.75, 0.45); shadow.position.set(1.9, 0.004, -0.5); scene.add(shadow);
+
+  // Robot's low hum: quiet, and it stays put as you turn your head
+  const hum = new THREE.PositionalAudio(listener);
+  hum.setBuffer(SND.hum); hum.setLoop(true); hum.setRefDistance(1); hum.setVolume(0.5);
+  torso.add(hum);
+
+  R.updateMatrixWorld(true);
+  const boardPt = new THREE.Vector3(0, 1, TABLE_Z), wp = new THREE.Vector3();
+  const reachSx = arms[-1].getWorldPosition(wp).distanceTo(boardPt) < arms[1].getWorldPosition(new THREE.Vector3()).distanceTo(boardPt) ? -1 : 1;
+
+  const camW = new THREE.Vector3(), local = new THREE.Vector3();
+  let nextBlink = 2, reachUntil = 0;
+  return {
+    group: R, head, hum,
+    thinking: false, lookTarget: null,
+    reach(t) { reachUntil = t + 1.0; },
+    update(dt, t) {
+      camera.getWorldPosition(camW);
+      local.copy(this.lookTarget || camW); R.worldToLocal(local);
+      const yaw = clamp(Math.atan2(local.x, local.z), -1.2, 1.2);
+      const pitch = clamp(Math.atan2(2.24 - local.y, Math.hypot(local.x, local.z)), -0.6, 0.6);
+      const k = Math.min(1, dt * 4);
+      head.rotation.y += (yaw - head.rotation.y) * k;
+      head.rotation.x += (pitch - head.rotation.x) * k;
+      if (t > nextBlink) { visor.scale.y = 0.15; if (t > nextBlink + 0.12) { visor.scale.y = 1; nextBlink = t + 2.5 + Math.random() * 3; } }
+      chestLights.forEach((m, i) => {
+        m.material.emissiveIntensity = this.thinking ? (Math.floor(t * 8 + i) % 3 === 0 ? 3 : 0.3) : 0.8 + 0.7 * Math.sin(t * 2 + i * 2);
+      });
+      const reach = arms[reachSx], idle = arms[-reachSx];
+      const target = t < reachUntil ? -1.15 : 0;
+      reach.rotation.x += (target - reach.rotation.x) * Math.min(1, dt * 6);
+      idle.rotation.z = 0.04 * Math.sin(t * 1.3) * -reachSx;
+      R.position.y = 0.006 * Math.sin(t * 1.7);
+    },
+  };
+})();
+
+/* =========================================================================
+   Tic-tac-toe table with 9 slots
+   ========================================================================= */
+const wood = new THREE.MeshStandardMaterial({ color: 0x7a4b2a, roughness: 0.6 });
+const gold = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.8, roughness: 0.3 });
+{
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.05, 1.1), wood);
+  top.position.set(0, TABLE_Y - 0.025, TABLE_Z); scene.add(top);
+  for (const [x, z] of [[-.48, -.48], [.48, -.48], [-.48, .48], [.48, .48]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, TABLE_Y - 0.05, 12), wood);
+    leg.position.set(x, (TABLE_Y - 0.05) / 2, TABLE_Z + z); scene.add(leg);
+  }
+  for (const s of [-1, 1]) {
+    const a = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.02, 0.02), gold); a.position.set(0, TABLE_Y + 0.01, TABLE_Z + s * CELL / 2); scene.add(a);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.9), gold); b.position.set(s * CELL / 2, TABLE_Y + 0.01, TABLE_Z); scene.add(b);
+  }
+  const sh = makeBlob(0.85, 0.35); sh.position.set(0, 0.004, TABLE_Z); scene.add(sh);
+}
+const slotPos = i => new THREE.Vector3(((i % 3) - 1) * CELL, TABLE_Y, TABLE_Z + (Math.floor(i / 3) - 1) * CELL);
+const targets = [];
+const slotDiscs = [];
+for (let i = 0; i < 9; i++) {
+  const p = slotPos(i);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.006, 32),
+    new THREE.MeshStandardMaterial({ color: 0x1f3d2b, roughness: 0.9, emissive: 0x3a6cff, emissiveIntensity: 0 }));
+  disc.position.set(p.x, TABLE_Y + 0.003, p.z); scene.add(disc); slotDiscs.push(disc);
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.28),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+  hit.position.set(p.x, TABLE_Y + 0.08, p.z);
+  hit.userData = { type: 'slot', index: i, visual: disc };
+  scene.add(hit); targets.push(hit);
+}
+
+/* ---------- "NEW GAME" button on a pedestal to the left of the table ---------- */
+function labelTexture(text, w = 512, h = 160, bg = '#1d6f42') {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#fff'; g.font = 'bold 72px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const btnBaseMat = new THREE.MeshStandardMaterial({ color: 0x1d6f42, emissive: 0x40ff90, emissiveIntensity: 0 });
+const btnLabelMat = new THREE.MeshStandardMaterial({ map: labelTexture('NEW GAME'), emissive: 0x40ff90, emissiveIntensity: 0 });
+const button = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.05),
+  [btnBaseMat, btnBaseMat, btnBaseMat, btnBaseMat, btnLabelMat, btnBaseMat]);
+button.position.set(-0.85, 1.03, TABLE_Z + 0.1);
+button.rotation.x = -0.5;
+button.userData = { type: 'button', visual: button };
+scene.add(button); targets.push(button);
+{
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.98, 20), dark);
+  ped.position.set(-0.85, 0.49, TABLE_Z + 0.1); scene.add(ped);
+}
+
+/* ---------- Message panel above the board ---------- */
+const panelCanvas = document.createElement('canvas'); panelCanvas.width = 1024; panelCanvas.height = 256;
+const panelTex = new THREE.CanvasTexture(panelCanvas); panelTex.colorSpace = THREE.SRGBColorSpace;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.325), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }));
+panel.position.set(0, 1.45, TABLE_Z - 0.7);
+scene.add(panel);
+
+/* =========================================================================
+   Game logic
+   ========================================================================= */
+const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const game = { board: Array(9).fill(null), turn: 'X', starter: 'X', over: false, busy: false,
+               winLine: null, score: { you: 0, robot: 0, draw: 0 },
+               number: 1, moves: [], resultText: '' };
+const pieces = [];               // falling / resting piece meshes
+const pieceAt = Array(9).fill(null);
+const HINT = 'Look at a square, then tap (or keep looking)';
+
+/* ---------- Move list, on a panel to the upper left of the table ---------- */
+const CELL_NAMES = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
+const moveCanvas = document.createElement('canvas'); moveCanvas.width = 512; moveCanvas.height = 768;
+const moveTex = new THREE.CanvasTexture(moveCanvas); moveTex.colorSpace = THREE.SRGBColorSpace;
+const movePanel = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.75), new THREE.MeshBasicMaterial({ map: moveTex, transparent: true }));
+movePanel.position.set(-1.45, 1.4, -0.85);          // front-left, beyond the NEW GAME button
+movePanel.lookAt(0, 1.55, 0);                       // turn it to face you
+scene.add(movePanel);
+
+function drawMoves() {
+  const c = moveCanvas.getContext('2d');
+  c.clearRect(0, 0, 512, 768);
+  c.fillStyle = 'rgba(20,30,45,0.85)';
+  c.beginPath(); c.roundRect(4, 4, 504, 760, 24); c.fill();
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.fillStyle = '#fff'; c.font = 'bold 40px system-ui, sans-serif';
+  c.fillText(`Moves — game ${game.number}`, 28, 58);
+  c.fillStyle = '#9fb6cc'; c.font = '22px system-ui, sans-serif';
+  c.fillText('(top = far side of the table)', 28, 90);
+  game.moves.forEach((m, k) => {
+    const y = 138 + k * 46;
+    c.font = 'bold 32px system-ui, sans-serif';
+    c.fillStyle = '#9fb6cc'; c.fillText(`${k + 1}.`, 28, y);
+    c.fillStyle = m.mark === 'X' ? '#ff6b66' : '#e8f4ff'; c.fillText(m.mark, 78, y);
+    c.font = '32px system-ui, sans-serif'; c.fillStyle = '#fff';
+    c.fillText(`${m.who} — ${CELL_NAMES[m.cell]}`, 118, y);
+  });
+  if (!game.moves.length) { c.fillStyle = '#9fb6cc'; c.font = 'italic 30px system-ui, sans-serif'; c.fillText('No moves yet', 28, 138); }
+  if (game.resultText) {
+    c.fillStyle = '#ffd27a'; c.font = 'bold 32px system-ui, sans-serif';
+    c.fillText(game.resultText, 28, 138 + game.moves.length * 46 + 6);
+  }
+  // Mini board with move numbers
+  const gx = 178, gy = 590, cs = 52;
+  c.strokeStyle = '#d4af37'; c.lineWidth = 3;
+  for (let k = 1; k < 3; k++) {
+    c.beginPath(); c.moveTo(gx + k * cs, gy); c.lineTo(gx + k * cs, gy + 3 * cs); c.stroke();
+    c.beginPath(); c.moveTo(gx, gy + k * cs); c.lineTo(gx + 3 * cs, gy + k * cs); c.stroke();
+  }
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'bold 30px system-ui, sans-serif';
+  game.moves.forEach((m, k) => {
+    c.fillStyle = m.mark === 'X' ? '#ff6b66' : '#e8f4ff';
+    c.fillText(String(k + 1), gx + (m.cell % 3 + 0.5) * cs, gy + (Math.floor(m.cell / 3) + 0.5) * cs);
+  });
+  moveTex.needsUpdate = true;
+}
+
+function setPanel(l1, l2 = '') {
+  const c = panelCanvas.getContext('2d'), s = game.score;
+  c.clearRect(0, 0, 1024, 256);
+  c.fillStyle = 'rgba(20,30,45,0.85)';
+  c.beginPath(); c.roundRect(4, 4, 1016, 248, 28); c.fill();
+  c.textAlign = 'center';
+  c.fillStyle = '#fff'; c.font = 'bold 64px system-ui, sans-serif'; c.fillText(l1, 512, 100);
+  c.fillStyle = '#cfe8ff'; c.font = '40px system-ui, sans-serif'; c.fillText(l2, 512, 165);
+  c.fillStyle = '#ffd27a'; c.font = '34px system-ui, sans-serif';
+  c.fillText(`You ${s.you}   ·   Robot ${s.robot}   ·   Draws ${s.draw}`, 512, 225);
+  panelTex.needsUpdate = true;
+}
+
+function result(b) {
+  for (const L of LINES) if (b[L[0]] && b[L[0]] === b[L[1]] && b[L[0]] === b[L[2]]) return { winner: b[L[0]], line: L };
+  return b.every(Boolean) ? { winner: 'draw' } : null;
+}
+function minimax(b, player) {
+  const r = result(b);
+  if (r) return { score: r.winner === 'O' ? 1 : r.winner === 'X' ? -1 : 0 };
+  let best = { score: player === 'O' ? -Infinity : Infinity, move: -1 };
+  for (let i = 0; i < 9; i++) if (!b[i]) {
+    b[i] = player;
+    const s = minimax(b, player === 'O' ? 'X' : 'O').score;
+    b[i] = null;
+    if (player === 'O' ? s > best.score : s < best.score) best = { score: s, move: i };
+  }
+  return best;
+}
+function robotChoose() {
+  const empty = game.board.map((v, i) => v ? -1 : i).filter(i => i >= 0);
+  if (Math.random() < ROBOT_MISTAKE_RATE) return empty[Math.floor(Math.random() * empty.length)];
+  return minimax(game.board.slice(), 'O').move;
+}
+
+const xMat = new THREE.MeshStandardMaterial({ color: 0xe53935, metalness: 0.2, roughness: 0.35, emissive: 0xe53935, emissiveIntensity: 0 });
+const oMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, metalness: 0.6, roughness: 0.25, emissive: 0x9fd8ff, emissiveIntensity: 0 });
+function makePiece(mark) {
+  let m;
+  if (mark === 'X') {
+    m = new THREE.Group();
+    const mat = xMat.clone();
+    for (const a of [Math.PI / 4, -Math.PI / 4]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.06), mat);
+      bar.rotation.y = a; m.add(bar);
+    }
+    m.userData.mat = mat; m.userData.restY = TABLE_Y + 0.006 + 0.025;
+  } else {
+    const mat = oMat.clone();
+    m = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.028, 16, 40), mat);
+    m.rotation.x = Math.PI / 2;
+    m.userData.mat = mat; m.userData.restY = TABLE_Y + 0.006 + 0.028;
+  }
+  return m;
+}
+function dropPiece(i, mark) {
+  const m = makePiece(mark), p = slotPos(i);
+  m.position.set(p.x, TABLE_Y + 0.75, p.z);
+  Object.assign(m.userData, { vy: 0, landed: false, settled: false, spin: (Math.random() - 0.5) * 6 });
+  scene.add(m); pieces.push(m); pieceAt[i] = m;
+}
+function updatePieces(dt, t) {
+  for (const p of pieces) {
+    const u = p.userData;
+    if (u.landed && p.isGroup) {          // ease the X back to a true "X" orientation after it lands
+      const snap = Math.round(p.rotation.y / (Math.PI / 2)) * (Math.PI / 2);
+      p.rotation.y += (snap - p.rotation.y) * Math.min(1, dt * 8);
+    }
+    if (u.settled) continue;
+    u.vy -= GRAVITY * dt;
+    p.position.y += u.vy * dt;
+    if (!u.landed) { if (p.isGroup) p.rotation.y += u.spin * dt; else p.rotation.z += u.spin * dt; }
+    if (p.position.y <= u.restY) {
+      p.position.y = u.restY;
+      if (!u.landed) { u.landed = true; playAt(SND.thud, p, 0.9); }
+      if (Math.abs(u.vy) < 0.4) { u.vy = 0; u.settled = true; }
+      else { u.vy = -u.vy * 0.35; u.spin *= 0.5; }
+    }
+  }
+  if (game.winLine) for (const i of game.winLine) {
+    const m = pieceAt[i]; if (m) m.userData.mat.emissiveIntensity = 0.6 + 0.6 * Math.sin(t * 6);
+  }
+}
+
+function place(i, mark) {
+  game.board[i] = mark;
+  dropPiece(i, mark);
+  game.moves.push({ mark, cell: i, who: mark === 'X' ? 'You' : 'Robot' });
+  drawMoves();
+}
+function afterMove() {
+  const r = result(game.board);
+  if (r) { game.over = true; setTimeout(() => finish(r), 650); return; }
+  game.turn = game.turn === 'X' ? 'O' : 'X';
+  if (game.turn === 'O') robotTurn(); else setPanel('Your move (X)', HINT);
+}
+function robotTurn() {
+  game.busy = true;
+  robot.thinking = true;
+  robot.lookTarget = slotPos(4).clone().setY(TABLE_Y);
+  setPanel('Robot is thinking…', '');
+  playAt(SND.think, robot.head, 0.8);
+  setTimeout(() => {
+    const i = robotChoose();
+    robot.lookTarget = slotPos(i);
+    robot.reach(clock.elapsedTime);
+    place(i, 'O');
+    robot.thinking = false;
+    game.busy = false;
+    setTimeout(() => { robot.lookTarget = null; }, 1200);
+    afterMove();
+  }, 1100);
+}
+function finish(r) {
+  game.winLine = r.line || null;
+  if (r.winner === 'X') { game.score.you++;   setPanel('You win!', 'Look at NEW GAME (left) to play again'); playAt(SND.bells, panel, 0.9); playAt(SND.sad, robot.head, 0.8); }
+  else if (r.winner === 'O') { game.score.robot++; setPanel('Robot wins!', 'Look at NEW GAME (left) to play again'); playAt(SND.happy, robot.head, 0.9); }
+  else { game.score.draw++; setPanel('Draw.', 'Look at NEW GAME (left) to play again'); playAt(SND.draw, robot.head, 0.8); }
+  game.resultText = r.winner === 'X' ? 'Result: you win' : r.winner === 'O' ? 'Result: robot wins' : 'Result: draw';
+  drawMoves();
+}
+function newGame() {
+  if (game.busy) return;
+  for (const p of pieces) scene.remove(p);
+  pieces.length = 0; pieceAt.fill(null);
+  game.board.fill(null); game.over = false; game.winLine = null;
+  game.number++; game.moves = []; game.resultText = ''; drawMoves();
+  game.starter = game.starter === 'X' ? 'O' : 'X';     // alternate who goes first
+  game.turn = game.starter;
+  if (game.turn === 'O') robotTurn(); else setPanel('Your move (X)', HINT);
+}
+function playerMove(i) { place(i, 'X'); afterMove(); }
+
+function isSelectable(o) {
+  if (!o) return false;
+  if (o.userData.type === 'button') return !game.busy;
+  return o.userData.type === 'slot' && !game.over && !game.busy && game.turn === 'X' && game.board[o.userData.index] === null;
+}
+function activate(o) {
+  if (!isSelectable(o)) return;
+  if (o.userData.type === 'button') newGame(); else playerMove(o.userData.index);
+}
+
+/* =========================================================================
+   Gaze reticle + selection (tap, or dwell for headsets without a button)
+   ========================================================================= */
+const reticle = new THREE.Group(); reticle.position.set(0, 0, -1.2); camera.add(reticle);
+const overlay = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthTest: false });
+const dot = new THREE.Mesh(new THREE.CircleGeometry(0.006, 16), overlay(0xffffff, 0.9));
+const ringBg = new THREE.Mesh(new THREE.RingGeometry(0.014, 0.02, 40), overlay(0xffffff, 0.25));
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.014, 0.02, 40, 1, Math.PI / 2, 0.001), overlay(0x50ff90, 0.95));
+for (const m of [dot, ringBg, ring]) { m.renderOrder = 1000; reticle.add(m); }
+let lastRingStep = -1;
+function updateReticle(progress, active) {
+  dot.material.color.set(active ? 0x50ff90 : 0xffffff);
+  ringBg.visible = active;
+  const step = Math.round(progress * 40);
+  ring.visible = step > 0;
+  if (step > 0 && step !== lastRingStep) {
+    ring.geometry.dispose();
+    ring.geometry = new THREE.RingGeometry(0.014, 0.02, 40, 1, Math.PI / 2, (step / 40) * Math.PI * 2);
+  }
+  lastRingStep = step;
+}
+
+const raycaster = new THREE.Raycaster();
+const gazeOrigin = new THREE.Vector3(), gazeDir = new THREE.Vector3();
+let hovered = null, dwell = 0, dwellLocked = false;
+function setHighlight(o, on) {
+  if (!o) return;
+  const v = o.userData.visual;
+  const mats = Array.isArray(v.material) ? v.material : [v.material];
+  for (const m of mats) m.emissiveIntensity = on ? 0.6 : 0;
+}
+function updateGaze(dt) {
+  camera.getWorldPosition(gazeOrigin); camera.getWorldDirection(gazeDir);
+  raycaster.set(gazeOrigin, gazeDir);
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  const obj = hit ? hit.object : null;
+  if (obj !== hovered) { setHighlight(hovered, false); hovered = obj; dwell = 0; dwellLocked = false; }
+  const sel = isSelectable(hovered);
+  setHighlight(hovered, sel);
+  if (sel && !dwellLocked) {
+    dwell += dt;
+    if (dwell >= DWELL_SECONDS) { activate(hovered); dwellLocked = true; dwell = 0; }
+  } else dwell = 0;
+  updateReticle(sel && !dwellLocked ? dwell / DWELL_SECONDS : 0, sel);
+}
+
+function startAudio() {
+  if (audioStarted) return;
+  actx.resume();
+  audioStarted = true;
+  robot.hum.play();
+  setTimeout(() => playAt(SND.hello, robot.head, 0.8), 300);
+}
+
+// Headset button / screen tap while in VR
+const controller = renderer.xr.getController(0);
+controller.addEventListener('select', () => {
+  startAudio();
+  if (isSelectable(hovered)) { activate(hovered); dwellLocked = true; }
+});
+scene.add(controller);
+renderer.xr.addEventListener('sessionstart', startAudio);
+
+// Outside VR: drag to look, tap to select
+let drag = null, yaw = 0, pitch = 0;
+const ndc = new THREE.Vector2();
+addEventListener('pointerdown', startAudio);
+renderer.domElement.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; });
+addEventListener('pointermove', e => {
+  if (!drag || renderer.xr.isPresenting) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  drag.x = e.clientX; drag.y = e.clientY;
+  yaw += dx * 0.005; pitch = clamp(pitch + dy * 0.005, -1.4, 1.4);   // drag the view, like Street View
+  camera.rotation.set(pitch, yaw, 0);
+});
+addEventListener('pointerup', e => {
+  if (drag && drag.moved < 8 && !renderer.xr.isPresenting) {
+    ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.intersectObjects(targets, false)[0];
+    if (hit) activate(hit.object);
+  }
+  drag = null;
+});
+renderer.xr.addEventListener('sessionend', () => { camera.position.set(0, EYE, 0); camera.rotation.set(pitch, yaw, 0); });
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* =========================================================================
+   Main loop
+   ========================================================================= */
+setPanel('Your move (X)', HINT);
+drawMoves();
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);   // current head pose for gaze
+  updateGaze(dt);
+  updatePieces(dt, t);
+  robot.update(dt, t);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
