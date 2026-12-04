@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Kudu Gallery Connect 4 (WebXR / Cardboard)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+  #credits { margin-top: 6px; } #credits summary { cursor: pointer; color: #ffd27a; }
+  #credits ol { margin: 4px 0 0 18px; padding: 0; max-height: 40vh; overflow: auto; } #credits a { color: #9fd8ff; }
+  #info { position: absolute; top: 8px; left: 8px; z-index: 10; color: #fff; background: rgba(0,0,0,.55);
+          padding: 6px 10px; border-radius: 6px; font-size: 13px; max-width: 70vw; line-height: 1.35; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">
+  Connect 4 against the robot: you are <b style="color:#ff6b66">red</b>. Drag to look around &middot; tap a column to drop a disc.<br>
+  For the headset: press <b>ENTER VR</b>, then put the phone in the viewer.
+  In VR, look at a column and tap the headset button &ndash; or, if your headset has no button,
+  look at the number above a column and keep looking for about a second.<br>
+  <b>Bluetooth remote:</b> joystick left/right picks a column, any button (except volume A/X) drops the disc.
+  <details id="credits"><summary>Photo credits (Wikimedia Commons)</summary><ol id="creditList"></ol></details>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* =========================================================================
+   Constants (metres; the room is a 24-foot cube)
+   ========================================================================= */
+const FT = 0.3048;
+const ROOM = 24 * FT;              // 7.315 m
+const HALF = ROOM / 2;
+const EYE = 1.65;                  // eye height outside VR
+const BOARD_Z = -1.35;             // Connect 4 board, straight ahead
+const C4_CELL = 0.13;              // spacing between holes
+const C4_MARGIN = 0.04;            // blue border around the holes
+const BOARD_W = 7 * C4_CELL + 2 * C4_MARGIN;   // 0.99 m wide
+const BOARD_H = 6 * C4_CELL + 2 * C4_MARGIN;   // 0.86 m tall
+const BOARD_Y0 = 0.72;             // bottom edge of the blue panels
+const BOARD_TOP = BOARD_Y0 + BOARD_H;          // 1.58 m, just below eye level
+const DISC_R = 0.054, DISC_T = 0.022;          // disc radius and thickness
+const HOLE_R = 0.05;               // holes are a little smaller than the discs, as on the real board
+const GAP = 0.028, PANEL_T = 0.012;            // slot between the front and back panels; panel thickness
+const DWELL_SECONDS = 1.3;         // gaze-and-hold time to select
+const ROBOT_DEPTH = 5;             // how many moves ahead the robot looks (1 = easy ... 7 = strong)
+const ROBOT_MISTAKE_RATE = 0.15;   // chance the robot plays a random column instead; 0 = strongest
+const GRAVITY = 9.8 * 0.7;         // slightly slowed so drops are visible
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* =========================================================================
+   Renderer, scene, camera
+   ========================================================================= */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0, EYE, 0);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.25;
+
+/* =========================================================================
+   Audio (all sounds are synthesised; nothing to download)
+   ========================================================================= */
+const listener = new THREE.AudioListener();
+camera.add(listener);
+const actx = listener.context;
+let audioStarted = false;
+
+function makeBuffer(dur, f) {
+  const sr = actx.sampleRate, n = Math.floor(dur * sr);
+  const b = actx.createBuffer(1, n, sr), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = f(i / sr);
+  return b;
+}
+function makeTones(notes, wave = 'square', vol = 0.25) {
+  const starts = []; let acc = 0;
+  for (const n of notes) { starts.push(acc); acc += n[1]; }
+  return makeBuffer(acc + 0.05, t => {
+    let k = starts.length - 1;
+    while (k > 0 && t < starts[k]) k--;
+    const [f, d] = notes[k], lt = t - starts[k];
+    if (lt > d) return 0;
+    const env = Math.min(1, lt / 0.01) * Math.min(1, (d - lt) / 0.03);
+    const ph = 2 * Math.PI * f * lt;
+    const s = wave === 'square' ? (Math.sin(ph) > 0 ? 1 : -1) * 0.5 + Math.sin(ph) * 0.5 : Math.sin(ph);
+    return s * env * vol;
+  });
+}
+const SND = {
+  thud: makeBuffer(0.45, t =>
+      0.8 * Math.sin(2 * Math.PI * (95 + 40 * Math.exp(-t * 30)) * t) * Math.exp(-t * 14)
+    + 0.35 * (Math.random() * 2 - 1) * Math.exp(-t * 60)
+    + 0.25 * Math.sin(2 * Math.PI * 820 * t) * Math.exp(-t * 45)),
+  think:  makeTones([[660, .08], [880, .08], [740, .10]]),
+  hello:  makeTones([[523, .09], [784, .09], [659, .14]]),
+  happy:  makeTones([[523, .10], [659, .10], [784, .10], [1047, .28]]),
+  sad:    makeTones([[440, .18], [392, .18], [330, .18], [262, .40]], 'sine', 0.4),
+  bells:  makeTones([[784, .12], [988, .12], [1175, .12], [1568, .35]], 'sine', 0.35),
+  draw:   makeTones([[500, .14], [0.001, .06], [500, .14]], 'sine', 0.3),
+  clack:  makeBuffer(0.25, t => 0.45 * (Math.random() * 2 - 1) * Math.exp(-t * 90)
+                             + 0.35 * Math.sin(2 * Math.PI * 1400 * t) * Math.exp(-t * 55)
+                             + 0.30 * Math.sin(2 * Math.PI * 620 * t) * Math.exp(-t * 35)),
+  rattle: (() => {                       // many discs clattering onto the floor
+    const hits = Array.from({ length: 14 }, () => Math.random() * 0.7);
+    return makeBuffer(1.0, t => {
+      let s = 0;
+      for (const h of hits) {
+        const u = t - h;
+        if (u >= 0 && u < 0.12) s += 0.25 * (Math.random() * 2 - 1) * Math.exp(-u * 70) + 0.2 * Math.sin(2 * Math.PI * 1100 * u) * Math.exp(-u * 50);
+      }
+      return Math.max(-1, Math.min(1, s));
+    });
+  })(),
+  hum:    makeBuffer(2.0, t => 0.12 * (Math.sin(2 * Math.PI * 55 * t) + 0.5 * Math.sin(2 * Math.PI * 110 * t)
+                                       + 0.2 * Math.sin(2 * Math.PI * 165 * t))
+                               * (0.75 + 0.25 * Math.sin(2 * Math.PI * 0.5 * t))),
+};
+// One-shot spatial sound attached to an object (so it comes from that spot in the room)
+function playAt(buffer, obj, vol = 1) {
+  if (!audioStarted) return;
+  const a = new THREE.PositionalAudio(listener);
+  a.setBuffer(buffer); a.setRefDistance(1.2); a.setRolloffFactor(1.2); a.setVolume(vol);
+  a.onEnded = function () { this.isPlaying = false; this.gain.disconnect(); if (this.parent) this.parent.remove(this); };
+  obj.add(a);
+  a.play();
+}
+
+/* =========================================================================
+   Procedural textures
+   ========================================================================= */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function makeFloorTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d'), rnd = mulberry32(99);
+  g.fillStyle = '#3b2a1c'; g.fillRect(0, 0, 512, 512);
+  for (let r = 0; r < 8; r++) {
+    const y = r * 64; let x = -rnd() * 200;
+    while (x < 512) {
+      const len = 150 + rnd() * 220;
+      g.fillStyle = `hsl(${26 + rnd() * 8},${30 + rnd() * 12}%,${32 + rnd() * 12}%)`;
+      g.fillRect(x, y + 1, len, 62);
+      g.strokeStyle = 'rgba(40,25,15,0.25)'; g.lineWidth = 1;
+      for (let k = 0; k < 5; k++) {
+        const gy = y + 8 + rnd() * 48;
+        g.beginPath(); g.moveTo(x, gy); g.bezierCurveTo(x + len * .3, gy + rnd() * 6 - 3, x + len * .7, gy + rnd() * 6 - 3, x + len, gy); g.stroke();
+      }
+      x += len + 2;
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 4);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+function makeBlob(radius, opacity) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, `rgba(0,0,0,${opacity})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+
+/* =========================================================================
+   Room: sky-blue walls, light-yellow ceiling, wood floor, ceiling lights
+   ========================================================================= */
+const wallMat  = new THREE.MeshStandardMaterial({ color: 0x87ceeb, roughness: 0.95, side: THREE.BackSide });
+const ceilMat  = new THREE.MeshStandardMaterial({ color: 0xfff3a8, roughness: 0.95, side: THREE.BackSide });
+const floorMat = new THREE.MeshStandardMaterial({ map: makeFloorTexture(), roughness: 0.8, side: THREE.BackSide });
+const room = new THREE.Mesh(new THREE.BoxGeometry(ROOM, ROOM, ROOM),
+  [wallMat, wallMat, ceilMat, floorMat, wallMat, wallMat]);   // +x, -x, +y(ceiling), -y(floor), +z, -z
+room.position.y = HALF;
+scene.add(room);
+
+scene.add(new THREE.HemisphereLight(0xfff8e0, 0x6b5a48, 0.45));
+const fixtureMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2c0, emissiveIntensity: 2.5 });
+for (const [x, z] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8], [0, 0]]) {
+  const L = new THREE.PointLight(0xfff0d0, 6, 0, 1.2);
+  L.position.set(x, ROOM - 0.35, z);
+  scene.add(L);
+  const fx = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.08, 32), fixtureMat);
+  fx.position.set(x, ROOM - 0.04, z);
+  scene.add(fx);
+}
+
+/* ---------- Greater kudu photographs: two per wall ----------
+   Photos are freely licensed images from Wikimedia Commons, found by search when the page loads.
+   Each frame has a plaque crediting the photographer and licence, as the licences require.
+   To always show particular photos, put their Commons file titles in PINNED_TITLES, e.g.
+     'File:Some greater kudu photo.jpg'   (the titles appear under "Photo credits" on screen) */
+const PINNED_TITLES = [];
+const PHOTO_SEARCHES = [
+  'Tragelaphus strepsiceros incategory:Quality_images filetype:bitmap',
+  '"greater kudu" filetype:bitmap',
+  'Tragelaphus strepsiceros filetype:bitmap',
+];
+const REJECT_TITLE = /\b(map|range|distribution|skull|horns?|stamp|drawing|illustration|museum|mounted|taxiderm\w*|skeleton|logo|coin|painting|engraving|lithograph|trophy)\b/i;
+const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
+
+const frameMat = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.3 });
+const WALLS = [
+  { at: o => new THREE.Vector3(o, 2.1, -HALF + 0.03), rot: 0 },             // front
+  { at: o => new THREE.Vector3(HALF - 0.03, 2.1, o),  rot: -Math.PI / 2 },  // right
+  { at: o => new THREE.Vector3(-o, 2.1, HALF - 0.03), rot: Math.PI },       // back
+  { at: o => new THREE.Vector3(-HALF + 0.03, 2.1, -o), rot: Math.PI / 2 },  // left
+];
+
+function textTexture(lines, w, h, { bg = '#2b2118', fg = '#f3e6c8', size = 34 } = {}) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+  lines.forEach((line, k) => {
+    g.font = `${k === 0 ? 'bold ' : ''}${size}px system-ui, sans-serif`;
+    let txt = line;
+    while (g.measureText(txt).width > w - 30 && txt.length > 4) txt = txt.slice(0, -2);
+    if (txt !== line) txt = txt.slice(0, -1) + '…';
+    g.fillText(txt, w / 2, h * (k + 1) / (lines.length + 1));
+  });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// (Re)build one framed photo: picture, gilt frame, and a credit plaque underneath
+function buildFrame(group, map, w, h, plaqueLines) {
+  group.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+  group.clear();
+  group.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, roughness: 0.6 })));
+  const t = 0.07, d = 0.05;
+  for (const [fw, fh, x, y] of [[w + 2 * t, t, 0, h / 2 + t / 2], [w + 2 * t, t, 0, -h / 2 - t / 2], [t, h, -w / 2 - t / 2, 0], [t, h, w / 2 + t / 2, 0]]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(fw, fh, d), frameMat);
+    b.position.set(x, y, d / 2 - 0.01);
+    group.add(b);
+  }
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.14),
+    new THREE.MeshStandardMaterial({ map: textTexture(plaqueLines, 1024, 130, { size: 32 }), roughness: 0.8 }));
+  plaque.position.set(0, -h / 2 - t - 0.12, 0.005);
+  group.add(plaque);
+}
+
+const photoFrames = [];
+for (let i = 0; i < 8; i++) {
+  const wall = WALLS[Math.floor(i / 2)], offset = (i % 2 === 0) ? -1.7 : 1.7;
+  const g = new THREE.Group();
+  g.position.copy(wall.at(offset)); g.rotation.y = wall.rot;
+  scene.add(g);
+  buildFrame(g, textTexture(['Loading photo…'], 512, 384, { bg: '#55606a', fg: '#e8eef2', size: 40 }), 1.8, 1.35, ['Greater kudu', '']);
+  photoFrames.push(g);
+}
+
+// Turn Commons' HTML credit strings into plain text without ever attaching them to the page
+const plainText = html => (new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim();
+
+async function commonsQuery(params) {
+  const q = new URLSearchParams({
+    action: 'query', format: 'json', origin: '*', prop: 'imageinfo',
+    iiprop: 'url|size|mime|extmetadata', iiurlwidth: '1280',
+    iiextmetadatafilter: 'Artist|LicenseShortName', ...params,
+  });
+  const r = await fetch(`${COMMONS_API}?${q}`);
+  if (!r.ok) throw new Error(`Commons API HTTP ${r.status}`);
+  const j = await r.json();
+  return Object.values((j.query && j.query.pages) || {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+}
+function usablePhoto(p) {
+  const ii = p.imageinfo && p.imageinfo[0];
+  if (!ii || !/image\/(jpeg|png|webp)/.test(ii.mime)) return false;
+  if (ii.width < 1200 || REJECT_TITLE.test(p.title)) return false;
+  const aspect = ii.width / ii.height;
+  return aspect >= 1.15 && aspect <= 2.0;            // landscape photos fit the frames best
+}
+async function findKuduPhotos(n) {
+  if (PINNED_TITLES.length) return (await commonsQuery({ titles: PINNED_TITLES.join('|') })).filter(p => p.imageinfo);
+  const chosen = [], seen = new Set();
+  for (const search of PHOTO_SEARCHES) {
+    const pages = await commonsQuery({ generator: 'search', gsrsearch: search, gsrnamespace: '6', gsrlimit: '50' });
+    for (const p of pages) {
+      if (chosen.length >= n) break;
+      if (!seen.has(p.title) && usablePhoto(p)) { seen.add(p.title); chosen.push(p); }
+    }
+    if (chosen.length >= n) break;
+  }
+  return chosen;
+}
+function addCredit(info) {
+  const list = document.getElementById('creditList');
+  const li = document.createElement('li');
+  const a = document.createElement('a');
+  a.textContent = info.title.replace(/^File:/, '');
+  if (/^https:\/\/commons\.wikimedia\.org\//.test(info.page)) { a.href = info.page; a.target = '_blank'; a.rel = 'noopener'; }
+  li.append(a, document.createTextNode(` — ${info.artist}, ${info.license}`));
+  list.appendChild(li);
+}
+async function loadKuduPhotos() {
+  const failTex = msg => textTexture([msg], 512, 384, { bg: '#55606a', fg: '#e8eef2', size: 34 });
+  let photos = [];
+  try { photos = await findKuduPhotos(photoFrames.length); }
+  catch (e) {
+    console.warn(e);
+    photoFrames.forEach(g => buildFrame(g, failTex('Photos unavailable (offline?)'), 1.8, 1.35, ['Greater kudu', '']));
+    return;
+  }
+  const loader = new THREE.TextureLoader();          // requests images with crossOrigin="anonymous"
+  photoFrames.forEach((g, i) => {
+    const p = photos[i];
+    if (!p) { buildFrame(g, failTex('No photo found'), 1.8, 1.35, ['Greater kudu', '']); return; }
+    const ii = p.imageinfo[0], em = ii.extmetadata || {};
+    const info = {
+      title: p.title, page: ii.descriptionurl || '',
+      artist: plainText(em.Artist && em.Artist.value) || 'Unknown photographer',
+      license: plainText(em.LicenseShortName && em.LicenseShortName.value) || 'see file page',
+    };
+    const url = ii.thumburl || ii.url;
+    const pw = ii.thumbwidth || ii.width, ph = ii.thumbheight || ii.height;
+    loader.load(url, tex => {
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      const aspect = pw / ph, maxW = 1.9, maxH = 1.35;
+      const w = aspect > maxW / maxH ? maxW : maxH * aspect, h = w / aspect;
+      buildFrame(g, tex, w, h, [`Greater kudu — photo: ${info.artist}`, `${info.license} · Wikimedia Commons`]);
+      addCredit(info);
+    }, undefined, () => buildFrame(g, failTex('Photo failed to load'), 1.8, 1.35, ['Greater kudu', '']));
+  });
+}
+loadKuduPhotos();
+
+/* =========================================================================
+   The 8-foot robot, standing to your right
+   ========================================================================= */
+const metal  = new THREE.MeshStandardMaterial({ color: 0xb8c4cc, metalness: 0.7, roughness: 0.3 });
+const dark   = new THREE.MeshStandardMaterial({ color: 0x2e3a44, metalness: 0.5, roughness: 0.5 });
+const accent = new THREE.MeshStandardMaterial({ color: 0xff8a3d, metalness: 0.3, roughness: 0.4 });
+const eyeMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0x40e0ff, emissiveIntensity: 3 });
+
+const robot = (() => {
+  const R = new THREE.Group();
+  const add = (geo, mat, x, y, z, parent = R) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  for (const sx of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.3, 0.12, 0.46), dark, sx * 0.2, 0.06, 0.06);
+    add(new THREE.CylinderGeometry(0.095, 0.11, 0.52, 20), metal, sx * 0.2, 0.38, 0);
+    add(new THREE.SphereGeometry(0.13, 20, 14), accent, sx * 0.2, 0.66, 0);
+    add(new THREE.CylinderGeometry(0.12, 0.10, 0.46, 20), metal, sx * 0.2, 0.90, 0);
+  }
+  add(new THREE.BoxGeometry(0.62, 0.2, 0.36), dark, 0, 1.13, 0);
+  const torso = add(new THREE.BoxGeometry(0.82, 0.76, 0.46), metal, 0, 1.6, 0);
+  add(new THREE.BoxGeometry(0.46, 0.3, 0.02), dark, 0, 1.66, 0.235);
+  add(new THREE.BoxGeometry(0.30, 0.04, 0.02), accent, 0, 1.56, 0.25);
+  const chestLights = [0xff4040, 0x40ff70, 0x4090ff].map((col, k) =>
+    add(new THREE.SphereGeometry(0.03, 12, 8),
+        new THREE.MeshStandardMaterial({ color: 0x111111, emissive: col, emissiveIntensity: 1.5 }), -0.12 + k * 0.12, 1.70, 0.25));
+  const arms = {};
+  for (const sx of [-1, 1]) {
+    add(new THREE.SphereGeometry(0.15, 20, 14), accent, sx * 0.52, 1.88, 0);
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.55, 1.88, 0); R.add(pivot);
+    add(new THREE.CylinderGeometry(0.08, 0.08, 0.5, 16), metal, 0, -0.30, 0, pivot);
+    add(new THREE.SphereGeometry(0.095, 16, 12), dark, 0, -0.58, 0, pivot);
+    add(new THREE.CylinderGeometry(0.07, 0.075, 0.45, 16), metal, 0, -0.83, 0, pivot);
+    add(new THREE.BoxGeometry(0.14, 0.17, 0.11), dark, 0, -1.12, 0, pivot);
+    arms[sx] = pivot;
+  }
+  add(new THREE.CylinderGeometry(0.08, 0.1, 0.14, 16), dark, 0, 2.04, 0);
+  const head = new THREE.Group(); head.position.set(0, 2.1, 0); head.rotation.order = 'YXZ'; R.add(head);
+  add(new THREE.BoxGeometry(0.46, 0.28, 0.38), metal, 0, 0.14, 0, head);       // top of head at 2.38 m
+  const visor = add(new THREE.BoxGeometry(0.36, 0.075, 0.02), eyeMat, 0, 0.16, 0.195, head);
+  for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 16), accent, sx * 0.25, 0.14, 0, head).rotation.z = Math.PI / 2;
+  add(new THREE.CylinderGeometry(0.008, 0.008, 0.03, 8), dark, 0, 0.29, 0, head);
+  add(new THREE.SphereGeometry(0.022, 12, 8),
+      new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2020, emissiveIntensity: 2 }), 0, 0.316, 0, head); // top ≈ 2.44 m = 8 ft
+
+  R.position.set(1.9, 0, -0.5);
+  R.lookAt(0, 0, 0);                   // face the centre of the room (you)
+  scene.add(R);
+  const shadow = makeBlob(0.75, 0.45); shadow.position.set(1.9, 0.004, -0.5); scene.add(shadow);
+
+  // Robot's low hum: quiet, and it stays put as you turn your head
+  const hum = new THREE.PositionalAudio(listener);
+  hum.setBuffer(SND.hum); hum.setLoop(true); hum.setRefDistance(1); hum.setVolume(0.5);
+  torso.add(hum);
+
+  R.updateMatrixWorld(true);
+  const boardPt = new THREE.Vector3(0, 1.2, BOARD_Z), wp = new THREE.Vector3();
+  const reachSx = arms[-1].getWorldPosition(wp).distanceTo(boardPt) < arms[1].getWorldPosition(new THREE.Vector3()).distanceTo(boardPt) ? -1 : 1;
+
+  const camW = new THREE.Vector3(), local = new THREE.Vector3();
+  let nextBlink = 2, reachUntil = 0;
+  return {
+    group: R, head, hum,
+    thinking: false, lookTarget: null,
+    reach(t) { reachUntil = t + 1.0; },
+    update(dt, t) {
+      camera.getWorldPosition(camW);
+      local.copy(this.lookTarget || camW); R.worldToLocal(local);
+      const yaw = clamp(Math.atan2(local.x, local.z), -1.2, 1.2);
+      const pitch = clamp(Math.atan2(2.24 - local.y, Math.hypot(local.x, local.z)), -0.6, 0.6);
+      const k = Math.min(1, dt * 4);
+      head.rotation.y += (yaw - head.rotation.y) * k;
+      head.rotation.x += (pitch - head.rotation.x) * k;
+      if (t > nextBlink) { visor.scale.y = 0.15; if (t > nextBlink + 0.12) { visor.scale.y = 1; nextBlink = t + 2.5 + Math.random() * 3; } }
+      chestLights.forEach((m, i) => {
+        m.material.emissiveIntensity = this.thinking ? (Math.floor(t * 8 + i) % 3 === 0 ? 3 : 0.3) : 0.8 + 0.7 * Math.sin(t * 2 + i * 2);
+      });
+      const reach = arms[reachSx], idle = arms[-reachSx];
+      const target = t < reachUntil ? -1.15 : 0;
+      reach.rotation.x += (target - reach.rotation.x) * Math.min(1, dt * 6);
+      idle.rotation.z = 0.04 * Math.sin(t * 1.3) * -reachSx;
+      R.position.y = 0.006 * Math.sin(t * 1.7);
+    },
+  };
+})();
+
+/* =========================================================================
+   Connect 4: a giant upright board, 7 columns x 6 rows, standing in front of you
+   ========================================================================= */
+const COLS = 7, ROWS = 6, HUMAN = 1, AI = 2;
+const idx = (c, r) => r * COLS + c;
+const colX = c => (c - (COLS - 1) / 2) * C4_CELL;
+const rowY = r => BOARD_Y0 + C4_MARGIN + (r + 0.5) * C4_CELL;
+
+const boardBlue = new THREE.MeshStandardMaterial({ color: 0x1f5fd6, roughness: 0.35, metalness: 0.05 });
+const frameBlue = new THREE.MeshStandardMaterial({ color: 0x17469e, roughness: 0.4, metalness: 0.05 });
+
+// Front and back panels (blue plates with 42 round holes), with a gap between them for the discs
+{
+  const shape = new THREE.Shape();
+  shape.moveTo(-BOARD_W / 2, 0); shape.lineTo(BOARD_W / 2, 0);
+  shape.lineTo(BOARD_W / 2, BOARD_H); shape.lineTo(-BOARD_W / 2, BOARD_H); shape.closePath();
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const hole = new THREE.Path();
+    hole.absarc(colX(c), C4_MARGIN + (r + 0.5) * C4_CELL, HOLE_R, 0, Math.PI * 2, true);
+    shape.holes.push(hole);
+  }
+  const panelGeo = new THREE.ExtrudeGeometry(shape, { depth: PANEL_T, bevelEnabled: false, curveSegments: 20 });
+  for (const z of [BOARD_Z + GAP / 2, BOARD_Z - GAP / 2 - PANEL_T]) {
+    const p = new THREE.Mesh(panelGeo, boardBlue);
+    p.position.set(0, BOARD_Y0, z);
+    scene.add(p);
+  }
+  const depth = GAP + 2 * PANEL_T + 0.02;
+  for (const s of [-1, 1]) {                       // side uprights (legs) and feet
+    const up = new THREE.Mesh(new THREE.BoxGeometry(0.05, BOARD_TOP + 0.03, depth), frameBlue);
+    up.position.set(s * (BOARD_W / 2 + 0.025), (BOARD_TOP + 0.03) / 2, BOARD_Z);
+    scene.add(up);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.55), frameBlue);
+    foot.position.set(s * (BOARD_W / 2 + 0.025), 0.025, BOARD_Z);
+    scene.add(foot);
+  }
+  const sh = makeBlob(0.8, 0.3); sh.position.set(0, 0.004, BOARD_Z); scene.add(sh);
+}
+
+// The slider bar along the bottom; it slides out sideways to release the discs for a new game
+const RAIL_OUT = BOARD_W + 0.1;
+const rail = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W - 0.01, 0.08, GAP - 0.004), frameBlue);
+rail.position.set(0, BOARD_Y0 + 0.01, BOARD_Z);    // top edge sits just under the bottom row of discs
+scene.add(rail);
+let railTarget = 0;
+
+// Discs: a red or yellow cylinder with a raised ring on each face
+const discGeo = new THREE.CylinderGeometry(DISC_R, DISC_R, DISC_T, 40);
+discGeo.rotateX(Math.PI / 2);                      // flat faces toward the player
+const ringGeo = new THREE.TorusGeometry(DISC_R * 0.68, 0.0035, 8, 40);
+const DISC_COLORS = { [HUMAN]: 0xd62828, [AI]: 0xf6c90e };
+function makeDisc(player) {
+  const mat = new THREE.MeshStandardMaterial({ color: DISC_COLORS[player], roughness: 0.3, metalness: 0.05,
+                                               emissive: DISC_COLORS[player], emissiveIntensity: 0 });
+  const d = new THREE.Mesh(discGeo, mat);
+  for (const z of [DISC_T / 2, -DISC_T / 2]) { const ring = new THREE.Mesh(ringGeo, mat); ring.position.z = z; d.add(ring); }
+  d.userData.mat = mat;
+  return d;
+}
+// Translucent "ghost" disc showing where your disc will go
+const ghost = new THREE.Mesh(discGeo, new THREE.MeshStandardMaterial({ color: DISC_COLORS[HUMAN], transparent: true, opacity: 0.45, depthWrite: false }));
+ghost.position.set(0, BOARD_TOP + 0.075, BOARD_Z);
+ghost.visible = false;
+scene.add(ghost);
+
+/* ---------- Column numbers above the board, and the gaze targets ---------- */
+function columnLabelTexture(n) {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(255,255,255,0.92)';
+  g.beginPath(); g.arc(64, 60, 52, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.moveTo(40, 122); g.lineTo(88, 122); g.lineTo(64, 154); g.closePath(); g.fill();   // down arrow
+  g.fillStyle = '#17469e'; g.font = 'bold 72px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(String(n), 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const targets = [];
+const colLabels = [];
+const hitMat = new THREE.MeshBasicMaterial();
+const ZONE_H = BOARD_H + 0.22;                     // the column on the board plus the space just above it
+for (let c = 0; c < COLS; c++) {
+  // Number label, raised above the board so you only look at it on purpose: hold your gaze here to drop
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.1375),
+    new THREE.MeshBasicMaterial({ map: columnLabelTexture(c + 1), transparent: true, opacity: 0.55, depthWrite: false }));
+  label.position.set(colX(c), BOARD_TOP + 0.3, BOARD_Z + 0.03);
+  label.userData = { type: 'label', col: c, dwell: true };
+  scene.add(label); colLabels.push(label); targets.push(label);
+  // The column (and the space just above it): shows where your disc would go; tap to drop, no gaze-hold,
+  // so you can study the board as long as you like
+  const zone = new THREE.Mesh(new THREE.BoxGeometry(C4_CELL, ZONE_H, 0.2), hitMat);
+  zone.position.set(colX(c), BOARD_Y0 + ZONE_H / 2, BOARD_Z);
+  zone.visible = false;                            // not drawn, but the gaze ray still hits it
+  zone.userData = { type: 'column', col: c, dwell: false };
+  scene.add(zone); targets.push(zone);
+}
+
+/* ---------- "NEW GAME" button on a pedestal to the left of the board ---------- */
+function labelTexture(text, w = 512, h = 160, bg = '#1d6f42') {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#fff'; g.font = 'bold 72px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const btnBaseMat = new THREE.MeshStandardMaterial({ color: 0x1d6f42, emissive: 0x40ff90, emissiveIntensity: 0 });
+const btnLabelMat = new THREE.MeshStandardMaterial({ map: labelTexture('NEW GAME'), emissive: 0x40ff90, emissiveIntensity: 0 });
+const button = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.05),
+  [btnBaseMat, btnBaseMat, btnBaseMat, btnBaseMat, btnLabelMat, btnBaseMat]);
+button.position.set(-0.95, 1.03, -1.0);
+button.rotation.order = 'YXZ';
+button.rotation.set(-0.5, Math.atan2(0.95, 1.0), 0);   // tilted up and turned toward you
+button.userData = { type: 'button', dwell: true };
+scene.add(button); targets.push(button);
+{
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.98, 20), dark);
+  ped.position.set(-0.95, 0.49, -1.0); scene.add(ped);
+}
+
+/* ---------- Message panel above the board ---------- */
+const panelCanvas = document.createElement('canvas'); panelCanvas.width = 1024; panelCanvas.height = 256;
+const panelTex = new THREE.CanvasTexture(panelCanvas); panelTex.colorSpace = THREE.SRGBColorSpace;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.325), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }));
+panel.position.set(0, BOARD_TOP + 0.62, BOARD_Z - 0.1);
+scene.add(panel);
+
+/* =========================================================================
+   Connect 4 rules and the robot's strategy
+   ========================================================================= */
+const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
+const WINDOWS = [];                                // every run of 4 cells that could win (69 of them)
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) for (const [dc, dr] of DIRS) {
+  const ce = c + 3 * dc, re = r + 3 * dr;
+  if (ce < 0 || ce >= COLS || re < 0 || re >= ROWS) continue;
+  WINDOWS.push([idx(c, r), idx(c + dc, r + dr), idx(c + 2 * dc, r + 2 * dr), idx(ce, re)]);
+}
+function countDir(b, c, r, dc, dr, p) {
+  let n = 0; c += dc; r += dr;
+  while (c >= 0 && c < COLS && r >= 0 && r < ROWS && b[r * COLS + c] === p) { n++; c += dc; r += dr; }
+  return n;
+}
+function isWin(b, c, r, p) {                       // does the disc just placed at (c, r) make four in a row?
+  for (const [dc, dr] of DIRS) if (1 + countDir(b, c, r, dc, dr, p) + countDir(b, c, r, -dc, -dr, p) >= 4) return true;
+  return false;
+}
+function winCells(b, c, r, p) {                    // the winning cells through (c, r), or null
+  for (const [dc, dr] of DIRS) {
+    const cells = [idx(c, r)];
+    for (const s of [1, -1]) {
+      let cc = c + dc * s, rr = r + dr * s;
+      while (cc >= 0 && cc < COLS && rr >= 0 && rr < ROWS && b[idx(cc, rr)] === p) { cells.push(idx(cc, rr)); cc += dc * s; rr += dr * s; }
+    }
+    if (cells.length >= 4) return cells;
+  }
+  return null;
+}
+const ORDER = [3, 2, 4, 1, 5, 0, 6];               // try centre columns first (they are usually stronger)
+const WIN_SCORE = 1000000;
+function evaluate(b) {                             // heuristic score of a position, from the robot's side
+  let s = 0;
+  for (let r = 0; r < ROWS; r++) { const v = b[r * COLS + 3]; if (v === AI) s += 3; else if (v === HUMAN) s -= 3; }
+  for (const w of WINDOWS) {
+    let a = 0, h = 0;
+    for (let k = 0; k < 4; k++) { const v = b[w[k]]; if (v === AI) a++; else if (v === HUMAN) h++; }
+    if (a && h) continue;
+    if (a === 3) s += 5; else if (a === 2) s += 2;
+    else if (h === 3) s -= 6; else if (h === 2) s -= 2;
+  }
+  return s;
+}
+function search(b, h, depth, alpha, beta, maximizing) {   // minimax with alpha-beta pruning
+  if (depth === 0) return evaluate(b);
+  let moved = false, best = maximizing ? -Infinity : Infinity;
+  const me = maximizing ? AI : HUMAN;
+  for (const c of ORDER) {
+    const r = h[c]; if (r >= ROWS) continue;
+    moved = true;
+    const i = r * COLS + c; b[i] = me; h[c]++;
+    const s = isWin(b, c, r, me) ? (maximizing ? WIN_SCORE + depth : -(WIN_SCORE + depth))
+                                 : search(b, h, depth - 1, alpha, beta, !maximizing);
+    b[i] = 0; h[c]--;
+    if (maximizing) { if (s > best) best = s; if (best > alpha) alpha = best; }
+    else            { if (s < best) best = s; if (best < beta) beta = best; }
+    if (alpha >= beta) break;
+  }
+  return moved ? best : 0;                         // no legal move = full board = draw
+}
+function bestColumn(b, h, depth) {
+  let bestC = -1, best = -Infinity, alpha = -Infinity;
+  for (const c of ORDER) {
+    const r = h[c]; if (r >= ROWS) continue;
+    const i = r * COLS + c; b[i] = AI; h[c]++;
+    const s = isWin(b, c, r, AI) ? WIN_SCORE + depth : search(b, h, depth - 1, alpha, Infinity, false);
+    b[i] = 0; h[c]--;
+    if (s > best) { best = s; bestC = c; }
+    if (best > alpha) alpha = best;
+  }
+  return bestC;
+}
+
+/* =========================================================================
+   Game flow
+   ========================================================================= */
+const game = { board: new Int8Array(COLS * ROWS), heights: new Int8Array(COLS), turn: HUMAN, starter: HUMAN,
+               over: false, busy: false, winCells: null, score: { you: 0, robot: 0, draw: 0 },
+               number: 1, moves: [], resultText: '' };
+const discs = [];                                  // disc meshes on the board
+const discAt = new Array(COLS * ROWS).fill(null);
+const HINT = 'Joystick picks a column, a button drops it (or gaze at a number)';
+
+function setPanel(l1, l2 = '') {
+  const c = panelCanvas.getContext('2d'), s = game.score;
+  c.clearRect(0, 0, 1024, 256);
+  c.fillStyle = 'rgba(20,30,45,0.85)';
+  c.beginPath(); c.roundRect(4, 4, 1016, 248, 28); c.fill();
+  c.textAlign = 'center';
+  const fit = (text, y, size, weight) => {
+    let px = size;
+    do { c.font = `${weight}${px}px system-ui, sans-serif`; } while (c.measureText(text).width > 970 && --px > 16);
+    c.fillText(text, 512, y);
+  };
+  c.fillStyle = '#fff'; fit(l1, 100, 64, 'bold ');
+  c.fillStyle = '#cfe8ff'; fit(l2, 165, 40, '');
+  c.fillStyle = '#ffd27a'; c.font = '34px system-ui, sans-serif';
+  c.fillText(`You ${s.you}   ·   Robot ${s.robot}   ·   Draws ${s.draw}`, 512, 225);
+  panelTex.needsUpdate = true;
+}
+
+/* ---------- Move list, on a panel to your front-left ---------- */
+const moveCanvas = document.createElement('canvas'); moveCanvas.width = 512; moveCanvas.height = 1024;
+const moveTex = new THREE.CanvasTexture(moveCanvas); moveTex.colorSpace = THREE.SRGBColorSpace;
+const movePanel = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.2), new THREE.MeshBasicMaterial({ map: moveTex, transparent: true }));
+movePanel.position.set(-1.55, 1.45, -0.75);
+movePanel.lookAt(0, 1.5, 0);                       // turn it to face you
+scene.add(movePanel);
+
+function discDot(g, x, y, r, player) {
+  g.fillStyle = player === HUMAN ? '#e0483f' : '#f6c90e';
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+}
+function drawMoves() {
+  const g = moveCanvas.getContext('2d'), W = 512, H = 1024;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = 'rgba(20,30,45,0.85)';
+  g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 24); g.fill();
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillStyle = '#fff'; g.font = 'bold 40px system-ui, sans-serif';
+  g.fillText(`Moves — game ${game.number}`, 28, 62);
+  g.fillStyle = '#9fb6cc'; g.font = '24px system-ui, sans-serif';
+  g.fillText('Columns are numbered 1–7, left to right', 28, 98);
+  const order = game.starter === HUMAN ? [HUMAN, AI] : [AI, HUMAN];   // whoever went first is on the left
+  const X = [28, 110, 310];
+  g.font = 'bold 28px system-ui, sans-serif';
+  g.fillStyle = '#9fb6cc'; g.fillText('#', X[0], 152);
+  order.forEach((p, k) => {
+    discDot(g, X[k + 1] + 12, 142, 12, p);
+    g.fillStyle = '#fff'; g.fillText(p === HUMAN ? 'You' : 'Robot', X[k + 1] + 34, 152);
+  });
+  g.fillStyle = 'rgba(159,182,204,0.5)'; g.fillRect(28, 168, W - 56, 2);
+  const n = game.moves.length, rows = Math.ceil(n / 2);
+  for (let k = 0; k < rows; k++) {
+    const y = 206 + k * 36;
+    g.font = '28px system-ui, sans-serif'; g.fillStyle = '#9fb6cc'; g.fillText(String(k + 1), X[0], y);
+    for (let j = 0; j < 2; j++) {
+      const m = game.moves[2 * k + j]; if (!m) continue;
+      const last = 2 * k + j === n - 1;            // latest move in gold
+      g.font = `${last ? 'bold ' : ''}28px system-ui, sans-serif`;
+      g.fillStyle = last ? '#ffd27a' : '#ffffff';
+      g.fillText(`column ${m.col + 1}`, X[j + 1] + 34, y);
+    }
+  }
+  if (!n) { g.fillStyle = '#9fb6cc'; g.font = 'italic 28px system-ui, sans-serif'; g.fillText('No moves yet', 28, 206); }
+  if (game.resultText) {
+    g.fillStyle = '#ffd27a'; g.font = 'bold 30px system-ui, sans-serif';
+    g.fillText(game.resultText, 28, 206 + rows * 36 + 16);
+  }
+  moveTex.needsUpdate = true;
+}
+
+function robotChoose() {
+  const b = game.board, h = game.heights;
+  const valid = ORDER.filter(c => h[c] < ROWS);
+  for (const c of valid) {                         // always take a win that is available right now
+    const r = h[c], i = idx(c, r);
+    b[i] = AI; const w = isWin(b, c, r, AI); b[i] = 0;
+    if (w) return c;
+  }
+  if (Math.random() < ROBOT_MISTAKE_RATE) return valid[Math.floor(Math.random() * valid.length)];
+  return bestColumn(b, h, ROBOT_DEPTH);
+}
+
+// Put a disc in column c; it appears above the board, falls, and calls onSettled when it comes to rest
+function dropDisc(c, player, onSettled) {
+  const r = game.heights[c], i = idx(c, r);
+  game.board[i] = player; game.heights[c]++;
+  game.moves.push({ player, col: c, row: r });
+  drawMoves();
+  const d = makeDisc(player);
+  d.position.set(colX(c), BOARD_TOP + 0.075, BOARD_Z);
+  Object.assign(d.userData, { mode: 'board', vy: 0, restY: rowY(r), landed: false, settled: false, onSettled });
+  scene.add(d); discs.push(d); discAt[i] = d;
+}
+function updateDiscs(dt, t) {
+  for (const d of discs) {
+    const u = d.userData;
+    if (u.mode === 'release') {                    // falling out of the bottom for a new game
+      if (!u.settled && d.position.y < BOARD_Y0) { d.position.z += u.vz * dt; d.rotation.y += u.spin * dt; }
+      if (u.settled) { u.shrink += dt; d.scale.setScalar(Math.max(0.001, 1 - u.shrink / 0.4)); continue; }
+    }
+    if (u.settled) continue;
+    u.vy -= GRAVITY * dt;
+    d.position.y += u.vy * dt;
+    if (d.position.y <= u.restY) {
+      d.position.y = u.restY;
+      if (!u.landed) { u.landed = true; if (u.mode === 'board') playAt(SND.clack, d, 0.9); }
+      if (Math.abs(u.vy) < 0.35) {
+        u.vy = 0; u.settled = true;
+        if (u.onSettled) { const f = u.onSettled; u.onSettled = null; f(); }
+      } else u.vy = -u.vy * 0.25;                  // small bounce
+    }
+  }
+  if (game.winCells) for (const i of game.winCells) {
+    const d = discAt[i]; if (d) d.userData.mat.emissiveIntensity = 0.45 + 0.45 * Math.sin(t * 6);
+  }
+}
+
+function playerMove(c) {
+  if (game.heights[c] >= ROWS) return;
+  game.busy = true;
+  ghost.visible = false;
+  dropDisc(c, HUMAN, () => afterMove(c));
+}
+function afterMove(c) {
+  const r = game.heights[c] - 1, p = game.board[idx(c, r)];
+  const cells = winCells(game.board, c, r, p);
+  if (cells) { game.winCells = cells; setTimeout(() => finish(p), 250); return; }
+  if (game.moves.length === COLS * ROWS) { setTimeout(() => finish(0), 250); return; }
+  game.turn = p === HUMAN ? AI : HUMAN;
+  if (game.turn === AI) robotTurn();
+  else { game.busy = false; setPanel('Your move (red)', HINT); }
+}
+function robotTurn() {
+  game.busy = true;
+  robot.thinking = true;
+  robot.lookTarget = new THREE.Vector3(0, BOARD_TOP, BOARD_Z);
+  setPanel('Robot is thinking…', '');
+  playAt(SND.think, robot.head, 0.8);
+  setTimeout(() => {
+    const c = robotChoose();
+    robot.thinking = false;
+    robot.lookTarget = new THREE.Vector3(colX(c), BOARD_TOP, BOARD_Z);
+    robot.reach(clock.elapsedTime);
+    dropDisc(c, AI, () => { setTimeout(() => { robot.lookTarget = null; }, 800); afterMove(c); });
+  }, 1000);
+}
+function finish(winner) {
+  game.over = true; game.busy = false;
+  const again = 'Look at NEW GAME (left) to play again';
+  if (winner === HUMAN) {
+    game.score.you++; game.resultText = 'Result: you win';
+    setPanel('You win!', again); playAt(SND.bells, panel, 0.9); playAt(SND.sad, robot.head, 0.8);
+  } else if (winner === AI) {
+    game.score.robot++; game.resultText = 'Result: robot wins';
+    setPanel('Robot wins!', again); playAt(SND.happy, robot.head, 0.9);
+  } else {
+    game.score.draw++; game.resultText = 'Result: draw';
+    setPanel('Draw — the board is full.', again); playAt(SND.draw, robot.head, 0.8);
+  }
+  drawMoves();
+}
+function newGame() {
+  if (game.busy) return;
+  game.busy = true;
+  game.winCells = null;
+  ghost.visible = false;
+  const reset = () => {
+    for (const d of discs) { scene.remove(d); d.userData.mat.dispose(); }
+    discs.length = 0; discAt.fill(null);
+    game.board.fill(0); game.heights.fill(0); game.over = false;
+    game.number++; game.moves = []; game.resultText = '';
+    game.starter = game.starter === HUMAN ? AI : HUMAN;   // take turns going first
+    game.turn = game.starter;
+    railTarget = 0;
+    drawMoves();
+    if (game.turn === AI) robotTurn();
+    else { game.busy = false; setPanel('Your move (red)', HINT); }
+  };
+  if (!discs.length) { reset(); return; }
+  // Like the real game: slide the bottom bar out and let the discs drop to the floor
+  setPanel('Emptying the board…', '');
+  for (const d of discs) d.userData.mat.emissiveIntensity = 0;
+  railTarget = RAIL_OUT;
+  setTimeout(() => {
+    for (const d of discs) Object.assign(d.userData, {
+      mode: 'release', restY: DISC_R, vy: -0.3 * Math.random(), landed: false, settled: false, onSettled: null,
+      vz: (Math.random() - 0.5) * 0.8, spin: (Math.random() - 0.5) * 4, shrink: 0,
+    });
+    playAt(SND.rattle, rail, 0.9);
+  }, 350);
+  setTimeout(reset, 1900);
+}
+
+function isSelectable(o) {
+  if (!o) return false;
+  const u = o.userData;
+  if (u.type === 'button') return !game.busy;
+  return (u.type === 'label' || u.type === 'column') &&
+         !game.over && !game.busy && game.turn === HUMAN && game.heights[u.col] < ROWS;
+}
+function activate(o) {
+  if (!isSelectable(o)) return;
+  if (o.userData.type === 'button') newGame(); else playerMove(o.userData.col);
+}
+
+/* =========================================================================
+   Gaze reticle + selection (tap, or dwell for headsets without a button)
+   ========================================================================= */
+const reticle = new THREE.Group(); reticle.position.set(0, 0, -1.2); camera.add(reticle);
+const overlay = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthTest: false });
+const dot = new THREE.Mesh(new THREE.CircleGeometry(0.006, 16), overlay(0xffffff, 0.9));
+const ringBg = new THREE.Mesh(new THREE.RingGeometry(0.014, 0.02, 40), overlay(0xffffff, 0.25));
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.014, 0.02, 40, 1, Math.PI / 2, 0.001), overlay(0x50ff90, 0.95));
+for (const m of [dot, ringBg, ring]) { m.renderOrder = 1000; reticle.add(m); }
+let lastRingStep = -1;
+function updateReticle(progress, active) {
+  dot.material.color.set(active ? 0x50ff90 : 0xffffff);
+  ringBg.visible = active;
+  const step = Math.round(progress * 40);
+  ring.visible = step > 0;
+  if (step > 0 && step !== lastRingStep) {
+    ring.geometry.dispose();
+    ring.geometry = new THREE.RingGeometry(0.014, 0.02, 40, 1, Math.PI / 2, (step / 40) * Math.PI * 2);
+  }
+  lastRingStep = step;
+}
+
+const raycaster = new THREE.Raycaster();
+const gazeOrigin = new THREE.Vector3(), gazeDir = new THREE.Vector3();
+let hovered = null, dwell = 0, dwellLocked = false;
+function setHighlight(o, on) {
+  if (!o) return;
+  const u = o.userData;
+  if (u.type === 'button') { for (const m of button.material) m.emissiveIntensity = on ? 0.6 : 0; }
+}
+function updateGaze(dt) {
+  camera.getWorldPosition(gazeOrigin); camera.getWorldDirection(gazeDir);
+  raycaster.set(gazeOrigin, gazeDir);
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  const obj = hit ? hit.object : null;
+  if (obj !== hovered) { setHighlight(hovered, false); hovered = obj; dwell = 0; dwellLocked = false; }
+  const sel = isSelectable(hovered);
+  setHighlight(hovered, sel);
+  const onColumn = sel && hovered.userData.type !== 'button';
+  const gazeCol = onColumn ? hovered.userData.col : null;
+  // Preview where your disc would go: the remote's column if you've used the joystick, else where you look
+  const previewCol = (remoteCol !== null && canPlayCol(remoteCol)) ? remoteCol : gazeCol;
+  ghost.visible = previewCol !== null;
+  if (previewCol !== null) ghost.position.x = colX(previewCol);
+  colLabels.forEach((L, c) => {
+    const on = c === previewCol || c === gazeCol;
+    L.material.opacity = on ? 1 : 0.55; L.scale.setScalar(on ? 1.15 : 1);
+  });
+  const canDwell = sel && hovered.userData.dwell;  // gaze-hold works on the numbers and the button only
+  // Restarting a game that is still in progress takes a longer look, so it can't happen by accident
+  const need = (canDwell && hovered.userData.type === 'button' && !game.over && game.moves.length > 0) ? 3.0 : DWELL_SECONDS;
+  if (canDwell && !dwellLocked) {
+    dwell += dt;
+    if (dwell >= need) { activate(hovered); dwellLocked = true; dwell = 0; }
+  } else dwell = 0;
+  updateReticle(canDwell && !dwellLocked ? dwell / need : 0, sel);
+}
+
+/* ---------- Bluetooth remote (seen by the browser as a gamepad) ----------
+   Joystick left/right (axis 0) moves a column cursor; any button drops the disc.
+   Keyboard arrows + Enter/Space do the same, in case a remote mode sends keys instead. */
+let remoteCol = null;                              // null until the joystick is first used
+const padPrev = {};
+function canPlayCol(c) { return !game.over && !game.busy && game.turn === HUMAN && game.heights[c] < ROWS; }
+function remoteStep(dir) {
+  startAudio();
+  remoteCol = remoteCol === null ? 3 : clamp(remoteCol + dir, 0, COLS - 1);
+}
+function remotePress() {
+  startAudio();
+  if (hovered && hovered.userData.type === 'button') { activate(hovered); return; }   // looking at NEW GAME
+  if (remoteCol !== null) { if (canPlayCol(remoteCol)) playerMove(remoteCol); return; }
+  if (hovered) activate(hovered);                  // no joystick yet: drop where you are looking
+}
+function pollRemote() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const pad of pads) {
+    if (!pad) continue;
+    const pressed = pad.buttons.map(b => b.pressed || b.value > 0.5);
+    const was = padPrev[pad.index] || { b: [], x: 0 };
+    if (pressed.some((p, i) => p && !was.b[i])) remotePress();      // one press may report two buttons
+    const x = pad.axes[0] || 0, zone = x > 0.5 ? 1 : x < -0.5 ? -1 : 0;
+    if (zone !== 0 && zone !== was.x) remoteStep(zone);             // one step per push
+    padPrev[pad.index] = { b: pressed, x: zone };
+  }
+}
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.key === 'ArrowLeft') remoteStep(-1);
+  else if (e.key === 'ArrowRight') remoteStep(1);
+  else if (e.key === 'Enter' || e.key === ' ') remotePress();
+});
+
+function startAudio() {
+  if (audioStarted) return;
+  actx.resume();
+  audioStarted = true;
+  robot.hum.play();
+  setTimeout(() => playAt(SND.hello, robot.head, 0.8), 300);
+}
+
+// Headset button / screen tap while in VR
+const controller = renderer.xr.getController(0);
+controller.addEventListener('select', () => {
+  startAudio();
+  if (isSelectable(hovered)) { activate(hovered); dwellLocked = true; }
+});
+scene.add(controller);
+renderer.xr.addEventListener('sessionstart', startAudio);
+
+// Outside VR: drag to look, tap to select
+let drag = null, yaw = 0, pitch = 0;
+const ndc = new THREE.Vector2();
+addEventListener('pointerdown', startAudio);
+renderer.domElement.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; });
+addEventListener('pointermove', e => {
+  if (!drag || renderer.xr.isPresenting) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  drag.x = e.clientX; drag.y = e.clientY;
+  yaw += dx * 0.005; pitch = clamp(pitch + dy * 0.005, -1.4, 1.4);   // drag the view, like Street View
+  camera.rotation.set(pitch, yaw, 0);
+});
+addEventListener('pointerup', e => {
+  if (drag && drag.moved < 8 && !renderer.xr.isPresenting) {
+    ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.intersectObjects(targets, false)[0];
+    if (hit) activate(hit.object);
+  }
+  drag = null;
+});
+renderer.xr.addEventListener('sessionend', () => { camera.position.set(0, EYE, 0); camera.rotation.set(pitch, yaw, 0); });
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* =========================================================================
+   Main loop
+   ========================================================================= */
+setPanel('Your move (red)', HINT);
+drawMoves();
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);   // current head pose for gaze
+  pollRemote();
+  updateGaze(dt);
+  updateDiscs(dt, t);
+  rail.position.x += (railTarget - rail.position.x) * Math.min(1, dt * 10);
+  robot.update(dt, t);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

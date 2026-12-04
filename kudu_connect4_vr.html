@@ -24,7 +24,8 @@
   For the headset: press <b>ENTER VR</b>, then put the phone in the viewer.
   In VR, look at a column and tap the headset button &ndash; or, if your headset has no button,
   look at the number above a column and keep looking for about a second.<br>
-  <b>Bluetooth remote:</b> joystick left/right picks a column, any button (except volume A/X) drops the disc.
+  <b>Bluetooth remote:</b> joystick left/right picks a column, any button (except volume A/X) drops the disc;
+  joystick up/down makes the robot harder/easier (panel to the right of the board).
   <details id="credits"><summary>Photo credits (Wikimedia Commons)</summary><ol id="creditList"></ol></details>
 </div>
 <script type="module">
@@ -51,7 +52,7 @@ const HOLE_R = 0.05;               // holes are a little smaller than the discs,
 const GAP = 0.028, PANEL_T = 0.012;            // slot between the front and back panels; panel thickness
 const DWELL_SECONDS = 1.3;         // gaze-and-hold time to select
 const ROBOT_DEPTH = 5;             // how many moves ahead the robot looks (1 = easy ... 7 = strong)
-const ROBOT_MISTAKE_RATE = 0.15;   // chance the robot plays a random column instead; 0 = strongest
+const ROBOT_MISTAKE_RATE = 0.15;   // starting chance the robot plays a random column; adjustable in VR (0 = strongest)
 const GRAVITY = 9.8 * 0.7;         // slightly slowed so drops are visible
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -649,7 +650,18 @@ const discs = [];                                  // disc meshes on the board
 const discAt = new Array(COLS * ROWS).fill(null);
 const HINT = 'Joystick picks a column, a button drops it (or gaze at a number)';
 
+let panelText = ['', ''], noteTimer = null;
 function setPanel(l1, l2 = '') {
+  panelText = [l1, l2];
+  clearTimeout(noteTimer);
+  drawStatus(l1, l2);
+}
+function flashNote(note) {                         // temporary second line, e.g. after a difficulty change
+  drawStatus(panelText[0], note);
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => drawStatus(...panelText), 2500);
+}
+function drawStatus(l1, l2) {
   const c = panelCanvas.getContext('2d'), s = game.score;
   c.clearRect(0, 0, 1024, 256);
   c.fillStyle = 'rgba(20,30,45,0.85)';
@@ -726,7 +738,7 @@ function robotChoose() {
     b[i] = AI; const w = isWin(b, c, r, AI); b[i] = 0;
     if (w) return c;
   }
-  if (Math.random() < ROBOT_MISTAKE_RATE) return valid[Math.floor(Math.random() * valid.length)];
+  if (Math.random() < mistakePct / 100) return valid[Math.floor(Math.random() * valid.length)];
   return bestColumn(b, h, ROBOT_DEPTH);
 }
 
@@ -841,16 +853,73 @@ function newGame() {
   setTimeout(reset, 1900);
 }
 
+/* ---------- Difficulty (robot's random-move rate), adjustable in VR ----------
+   A panel to the front-right of the board with "-" and "+" buttons (look + press a remote button,
+   or hold your gaze), and the joystick up = harder / down = easier. Remembered between visits. */
+const MISTAKE_STEP = 5, MISTAKE_MAX = 50;          // percent
+let mistakePct = Math.round(ROBOT_MISTAKE_RATE * 100);
+try { const saved = localStorage.getItem('c4.mistakePct'); if (saved !== null && !isNaN(+saved)) mistakePct = clamp(+saved, 0, MISTAKE_MAX); } catch (e) { /* storage unavailable */ }
+const levelName = p => p === 0 ? 'Expert' : p <= 10 ? 'Hard' : p <= 25 ? 'Medium' : 'Easy';
+
+const diffGroup = new THREE.Group();
+diffGroup.position.set(0.95, 1.3, -1.2);
+diffGroup.lookAt(0, 1.5, 0);                       // face you
+scene.add(diffGroup);
+const diffCanvas = document.createElement('canvas'); diffCanvas.width = 512; diffCanvas.height = 256;
+const diffTex = new THREE.CanvasTexture(diffCanvas); diffTex.colorSpace = THREE.SRGBColorSpace;
+const diffPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.25), new THREE.MeshBasicMaterial({ map: diffTex, transparent: true }));
+diffPanel.position.set(0, 0.07, 0);
+diffGroup.add(diffPanel);
+function drawDifficulty() {
+  const g = diffCanvas.getContext('2d');
+  g.clearRect(0, 0, 512, 256);
+  g.fillStyle = 'rgba(20,30,45,0.88)'; g.beginPath(); g.roundRect(4, 4, 504, 248, 22); g.fill();
+  g.textAlign = 'center';
+  g.fillStyle = '#cfe8ff'; g.font = 'bold 34px system-ui, sans-serif'; g.fillText('Robot random moves', 256, 52);
+  g.fillStyle = '#ffd27a'; g.font = 'bold 84px system-ui, sans-serif'; g.fillText(`${mistakePct}%`, 256, 140);
+  g.fillStyle = '#fff'; g.font = '34px system-ui, sans-serif'; g.fillText(levelName(mistakePct), 256, 186);
+  g.fillStyle = '#9fb6cc'; g.font = '24px system-ui, sans-serif'; g.fillText('joystick: up = harder, down = easier', 256, 230);
+  diffTex.needsUpdate = true;
+}
+function diffButton(text, x, delta) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#2b5fa8'; g.beginPath(); g.roundRect(4, 4, 120, 120, 20); g.fill();
+  g.fillStyle = '#fff'; g.font = 'bold 96px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 64, 70);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const side = new THREE.MeshStandardMaterial({ color: 0x2b5fa8, emissive: 0x40a0ff, emissiveIntensity: 0 });
+  const face = new THREE.MeshStandardMaterial({ map: t, emissive: 0x40a0ff, emissiveIntensity: 0 });
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.03), [side, side, side, side, face, side]);
+  m.position.set(x, -0.135, 0.015);
+  m.userData = { type: 'diff', delta, dwell: true };
+  diffGroup.add(m); targets.push(m);
+  return m;
+}
+diffButton('−', -0.14, -MISTAKE_STEP);              // fewer random moves = harder
+diffButton('+', 0.14, MISTAKE_STEP);                // more random moves = easier
+function changeMistakes(delta) {
+  const before = mistakePct;
+  mistakePct = clamp(mistakePct + delta, 0, MISTAKE_MAX);
+  try { localStorage.setItem('c4.mistakePct', String(mistakePct)); } catch (e) { /* storage unavailable */ }
+  drawDifficulty();
+  if (mistakePct !== before) playAt(SND.think, diffPanel, 0.5);
+  flashNote(`Robot random moves: ${mistakePct}% (${levelName(mistakePct)})`);
+}
+drawDifficulty();
+
 function isSelectable(o) {
   if (!o) return false;
   const u = o.userData;
   if (u.type === 'button') return !game.busy;
+  if (u.type === 'diff') return true;
   return (u.type === 'label' || u.type === 'column') &&
          !game.over && !game.busy && game.turn === HUMAN && game.heights[u.col] < ROWS;
 }
 function activate(o) {
   if (!isSelectable(o)) return;
-  if (o.userData.type === 'button') newGame(); else playerMove(o.userData.col);
+  const t = o.userData.type;
+  if (t === 'button') newGame(); else if (t === 'diff') changeMistakes(o.userData.delta); else playerMove(o.userData.col);
 }
 
 /* =========================================================================
@@ -881,7 +950,7 @@ let hovered = null, dwell = 0, dwellLocked = false;
 function setHighlight(o, on) {
   if (!o) return;
   const u = o.userData;
-  if (u.type === 'button') { for (const m of button.material) m.emissiveIntensity = on ? 0.6 : 0; }
+  if (u.type === 'button' || u.type === 'diff') { for (const m of o.material) m.emissiveIntensity = on ? 0.6 : 0; }
 }
 function updateGaze(dt) {
   camera.getWorldPosition(gazeOrigin); camera.getWorldDirection(gazeDir);
@@ -891,7 +960,7 @@ function updateGaze(dt) {
   if (obj !== hovered) { setHighlight(hovered, false); hovered = obj; dwell = 0; dwellLocked = false; }
   const sel = isSelectable(hovered);
   setHighlight(hovered, sel);
-  const onColumn = sel && hovered.userData.type !== 'button';
+  const onColumn = sel && (hovered.userData.type === 'label' || hovered.userData.type === 'column');
   const gazeCol = onColumn ? hovered.userData.col : null;
   // Preview where your disc would go: the remote's column if you've used the joystick, else where you look
   const previewCol = (remoteCol !== null && canPlayCol(remoteCol)) ? remoteCol : gazeCol;
@@ -923,7 +992,7 @@ function remoteStep(dir) {
 }
 function remotePress() {
   startAudio();
-  if (hovered && hovered.userData.type === 'button') { activate(hovered); return; }   // looking at NEW GAME
+  if (hovered && (hovered.userData.type === 'button' || hovered.userData.type === 'diff')) { activate(hovered); return; }   // NEW GAME, - or +
   if (remoteCol !== null) { if (canPlayCol(remoteCol)) playerMove(remoteCol); return; }
   if (hovered) activate(hovered);                  // no joystick yet: drop where you are looking
 }
@@ -932,17 +1001,21 @@ function pollRemote() {
   for (const pad of pads) {
     if (!pad) continue;
     const pressed = pad.buttons.map(b => b.pressed || b.value > 0.5);
-    const was = padPrev[pad.index] || { b: [], x: 0 };
+    const was = padPrev[pad.index] || { b: [], x: 0, y: 0 };
     if (pressed.some((p, i) => p && !was.b[i])) remotePress();      // one press may report two buttons
     const x = pad.axes[0] || 0, zone = x > 0.5 ? 1 : x < -0.5 ? -1 : 0;
     if (zone !== 0 && zone !== was.x) remoteStep(zone);             // one step per push
-    padPrev[pad.index] = { b: pressed, x: zone };
+    const y = pad.axes[1] || 0, yZone = y > 0.5 ? 1 : y < -0.5 ? -1 : 0;
+    if (yZone !== 0 && yZone !== was.y) { startAudio(); changeMistakes(yZone < 0 ? -MISTAKE_STEP : MISTAKE_STEP); }   // up = harder
+    padPrev[pad.index] = { b: pressed, x: zone, y: yZone };
   }
 }
 addEventListener('keydown', e => {
   if (e.repeat) return;
   if (e.key === 'ArrowLeft') remoteStep(-1);
   else if (e.key === 'ArrowRight') remoteStep(1);
+  else if (e.key === 'ArrowUp') changeMistakes(-MISTAKE_STEP);
+  else if (e.key === 'ArrowDown') changeMistakes(MISTAKE_STEP);
   else if (e.key === 'Enter' || e.key === ' ') remotePress();
 });
 
