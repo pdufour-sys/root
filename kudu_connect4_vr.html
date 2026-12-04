@@ -23,7 +23,8 @@
   Connect 4 against the robot: you are <b style="color:#ff6b66">red</b>. Drag to look around &middot; tap a column to drop a disc.<br>
   For the headset: press <b>ENTER VR</b>, then put the phone in the viewer.
   In VR, look at a column and tap the headset button &ndash; or, if your headset has no button,
-  look at the number above a column and keep looking for about a second.
+  look at the number above a column and keep looking for about a second.<br>
+  <b>Bluetooth remote:</b> joystick left/right picks a column, any button (except volume A/X) drops the disc.
   <details id="credits"><summary>Photo credits (Wikimedia Commons)</summary><ol id="creditList"></ol></details>
 </div>
 <script type="module">
@@ -646,7 +647,7 @@ const game = { board: new Int8Array(COLS * ROWS), heights: new Int8Array(COLS), 
                number: 1, moves: [], resultText: '' };
 const discs = [];                                  // disc meshes on the board
 const discAt = new Array(COLS * ROWS).fill(null);
-const HINT = 'Look at a column and tap, or hold your gaze on its number';
+const HINT = 'Joystick picks a column, a button drops it (or gaze at a number)';
 
 function setPanel(l1, l2 = '') {
   const c = panelCanvas.getContext('2d'), s = game.score;
@@ -881,7 +882,6 @@ function setHighlight(o, on) {
   if (!o) return;
   const u = o.userData;
   if (u.type === 'button') { for (const m of button.material) m.emissiveIntensity = on ? 0.6 : 0; }
-  else { const L = colLabels[u.col]; L.material.opacity = on ? 1 : 0.55; L.scale.setScalar(on ? 1.15 : 1); }
 }
 function updateGaze(dt) {
   camera.getWorldPosition(gazeOrigin); camera.getWorldDirection(gazeDir);
@@ -892,8 +892,15 @@ function updateGaze(dt) {
   const sel = isSelectable(hovered);
   setHighlight(hovered, sel);
   const onColumn = sel && hovered.userData.type !== 'button';
-  ghost.visible = onColumn;                        // preview where your disc would go
-  if (onColumn) ghost.position.x = colX(hovered.userData.col);
+  const gazeCol = onColumn ? hovered.userData.col : null;
+  // Preview where your disc would go: the remote's column if you've used the joystick, else where you look
+  const previewCol = (remoteCol !== null && canPlayCol(remoteCol)) ? remoteCol : gazeCol;
+  ghost.visible = previewCol !== null;
+  if (previewCol !== null) ghost.position.x = colX(previewCol);
+  colLabels.forEach((L, c) => {
+    const on = c === previewCol || c === gazeCol;
+    L.material.opacity = on ? 1 : 0.55; L.scale.setScalar(on ? 1.15 : 1);
+  });
   const canDwell = sel && hovered.userData.dwell;  // gaze-hold works on the numbers and the button only
   // Restarting a game that is still in progress takes a longer look, so it can't happen by accident
   const need = (canDwell && hovered.userData.type === 'button' && !game.over && game.moves.length > 0) ? 3.0 : DWELL_SECONDS;
@@ -903,6 +910,41 @@ function updateGaze(dt) {
   } else dwell = 0;
   updateReticle(canDwell && !dwellLocked ? dwell / need : 0, sel);
 }
+
+/* ---------- Bluetooth remote (seen by the browser as a gamepad) ----------
+   Joystick left/right (axis 0) moves a column cursor; any button drops the disc.
+   Keyboard arrows + Enter/Space do the same, in case a remote mode sends keys instead. */
+let remoteCol = null;                              // null until the joystick is first used
+const padPrev = {};
+function canPlayCol(c) { return !game.over && !game.busy && game.turn === HUMAN && game.heights[c] < ROWS; }
+function remoteStep(dir) {
+  startAudio();
+  remoteCol = remoteCol === null ? 3 : clamp(remoteCol + dir, 0, COLS - 1);
+}
+function remotePress() {
+  startAudio();
+  if (hovered && hovered.userData.type === 'button') { activate(hovered); return; }   // looking at NEW GAME
+  if (remoteCol !== null) { if (canPlayCol(remoteCol)) playerMove(remoteCol); return; }
+  if (hovered) activate(hovered);                  // no joystick yet: drop where you are looking
+}
+function pollRemote() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const pad of pads) {
+    if (!pad) continue;
+    const pressed = pad.buttons.map(b => b.pressed || b.value > 0.5);
+    const was = padPrev[pad.index] || { b: [], x: 0 };
+    if (pressed.some((p, i) => p && !was.b[i])) remotePress();      // one press may report two buttons
+    const x = pad.axes[0] || 0, zone = x > 0.5 ? 1 : x < -0.5 ? -1 : 0;
+    if (zone !== 0 && zone !== was.x) remoteStep(zone);             // one step per push
+    padPrev[pad.index] = { b: pressed, x: zone };
+  }
+}
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.key === 'ArrowLeft') remoteStep(-1);
+  else if (e.key === 'ArrowRight') remoteStep(1);
+  else if (e.key === 'Enter' || e.key === ' ') remotePress();
+});
 
 function startAudio() {
   if (audioStarted) return;
@@ -958,6 +1000,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
   if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);   // current head pose for gaze
+  pollRemote();
   updateGaze(dt);
   updateDiscs(dt, t);
   rail.position.x += (railTarget - rail.position.x) * Math.min(1, dt * 10);
