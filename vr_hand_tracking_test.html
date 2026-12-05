@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>VR hand-tracking test (phone camera)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #eee; font-family: system-ui, sans-serif; }
+  #ui { position: absolute; top: 0; left: 0; right: 0; z-index: 5; padding: 8px 10px; background: rgba(20,30,45,.92); font-size: 14px; line-height: 1.4; }
+  #ui button { font: inherit; font-weight: 600; padding: 6px 12px; border-radius: 6px; border: 0; background: #2b5fa8; color: #fff; }
+  #status { margin-top: 4px; color: #ffd27a; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
+  #preview { position: absolute; right: 8px; bottom: 70px; z-index: 5; width: 42vw; max-width: 360px; }
+  #preview video, #preview canvas { width: 100%; display: block; border-radius: 6px; }
+  #preview canvas { position: absolute; inset: 0; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui">
+  <b>Hand-tracking test.</b> 1) Remove the headset's front panel so the camera can see out.
+  2) Hold the phone sideways (top to the left) and tap <button id="start">Start camera</button>, then allow camera access.
+  3) Hold a hand in front of the phone: dots should follow it below. 4) Tap <b>ENTER VR</b> and put the phone in the headset.
+  <div id="status">Not started.</div>
+</div>
+<div id="preview"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { FilesetResolver, GestureRecognizer } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs';
+
+const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
+const HAND_DIST = 0.5;          // metres in front of your eyes where the hand dots are drawn
+let hfovDeg = 70;               // camera's horizontal field of view (adjust with joystick left/right)
+let mirror = false;             // flip left/right (joystick up)
+
+const video = document.getElementById('video');
+const overlay = document.getElementById('overlay');
+const statusEl = document.getElementById('status');
+const state = { camera: 'off', model: 'not loaded', error: '', camFps: 0, detFps: 0, hands: 0, gestures: [], pinch: false, pinches: 0, size: '' };
+
+/* ---------- Camera + MediaPipe ---------- */
+let recognizer = null;
+async function loadModel() {
+  state.model = 'loading…'; show();
+  const files = await FilesetResolver.forVisionTasks(WASM);
+  for (const delegate of ['GPU', 'CPU']) {          // GPU is faster; fall back to CPU if it fails
+    try {
+      recognizer = await GestureRecognizer.createFromOptions(files, {
+        baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numHands: 2,
+      });
+      state.model = `ready (${delegate})`; show(); return;
+    } catch (e) { state.error = `model ${delegate}: ${e.message || e}`; }
+  }
+  state.model = 'FAILED'; show();
+}
+document.getElementById('start').addEventListener('click', async () => {
+  try {
+    state.camera = 'requesting…'; show();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+    });
+    video.srcObject = stream;
+    await video.play();
+    state.camera = 'on';
+    if (!recognizer) await loadModel();
+  } catch (e) { state.camera = 'FAILED'; state.error = String(e.message || e); }
+  show();
+});
+
+/* ---------- 3D scene ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1c2430);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0, 1.6, 0);
+scene.add(camera);
+scene.add(new THREE.GridHelper(20, 20, 0x6688aa, 0x334455));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
+
+// Status panel, fixed in the room in front of you
+const pc = document.createElement('canvas'); pc.width = 1024; pc.height = 640;
+const pTex = new THREE.CanvasTexture(pc); pTex.colorSpace = THREE.SRGBColorSpace;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.0), new THREE.MeshBasicMaterial({ map: pTex }));
+panel.position.set(0, 1.75, -2.2);
+scene.add(panel);
+
+// Hand markers move with your head, because the camera is fixed to your head
+const handRoot = new THREE.Group(); camera.add(handRoot);
+const HAND_COLORS = [0x50ff90, 0x4fc3ff];
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+const hands = HAND_COLORS.map(color => {
+  const g = new THREE.Group(); handRoot.add(g);
+  const dotMat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
+  const dots = Array.from({ length: 21 }, (_, i) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(i === 4 || i === 8 ? 0.009 : 0.006, 10, 8), dotMat);
+    m.renderOrder = 999; g.add(m); return m;
+  });
+  const pos = new Float32Array(BONES.length * 6);
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.8 }));
+  lines.renderOrder = 998; g.add(lines);
+  g.visible = false;
+  return { g, dots, dotMat, pos, geo, color };
+});
+// Small camera preview in the lower part of your view (any remote button hides/shows it)
+const vTex = new THREE.VideoTexture(video); vTex.colorSpace = THREE.SRGBColorSpace;
+const previewPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.12),
+  new THREE.MeshBasicMaterial({ map: vTex, transparent: true, opacity: 0.7, depthTest: false }));
+previewPlane.position.set(-0.17, -0.2, -0.6); previewPlane.renderOrder = 997;
+camera.add(previewPlane);
+
+/* ---------- Detection loop ---------- */
+let lastVideoTime = -1, camFrames = 0, detFrames = 0, fpsT0 = performance.now(), lastPanel = 0;
+function planeSize() {
+  const w = 2 * HAND_DIST * Math.tan(THREE.MathUtils.degToRad(hfovDeg) / 2);
+  const aspect = video.videoWidth && video.videoHeight ? video.videoHeight / video.videoWidth : 0.75;
+  return [w, w * aspect];
+}
+function detect() {
+  if (!recognizer || video.readyState < 2) return;
+  if (video.currentTime === lastVideoTime) return;   // only process new camera frames
+  lastVideoTime = video.currentTime; camFrames++;
+  let res;
+  try { res = recognizer.recognizeForVideo(video, performance.now()); } catch (e) { state.error = 'detect: ' + (e.message || e); return; }
+  detFrames++;
+  state.size = `${video.videoWidth}x${video.videoHeight}`;
+  const [pw, ph] = planeSize(), sx = mirror ? -1 : 1;
+  state.hands = res.landmarks.length;
+  state.gestures = res.gestures.map((g, h) => `${(res.handedness[h] && res.handedness[h][0] && res.handedness[h][0].categoryName) || '?'}: ${g[0] ? `${g[0].categoryName} (${g[0].score.toFixed(2)})` : '-'}`);
+  let anyPinch = false;
+  hands.forEach((H, h) => {
+    const lm = res.landmarks[h];
+    H.g.visible = !!lm;
+    if (!lm) return;
+    const p = lm.map(l => new THREE.Vector3(sx * (l.x - 0.5) * pw, (0.5 - l.y) * ph, -HAND_DIST));
+    p.forEach((v, i) => H.dots[i].position.copy(v));
+    BONES.forEach(([a, b], k) => { H.pos.set([p[a].x, p[a].y, p[a].z, p[b].x, p[b].y, p[b].z], k * 6); });
+    H.geo.attributes.position.needsUpdate = true;
+    // Pinch: thumb tip close to index tip, relative to hand size
+    const d = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y), size = Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y) || 1;
+    const pinched = d / size < 0.35;
+    H.dotMat.color.set(pinched ? 0xff4040 : H.color);
+    anyPinch ||= pinched;
+  });
+  if (anyPinch && !state.pinch) state.pinches++;
+  state.pinch = anyPinch;
+  drawOverlay(res);
+}
+function drawOverlay(res) {                        // 2D preview outside VR
+  overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+  const g = overlay.getContext('2d');
+  res.landmarks.forEach((lm, h) => {
+    g.fillStyle = h ? '#4fc3ff' : '#50ff90';
+    lm.forEach(l => { g.beginPath(); g.arc(l.x * overlay.width, l.y * overlay.height, 4, 0, 7); g.fill(); });
+  });
+}
+
+/* ---------- Status (on screen and on the VR panel) ---------- */
+function lines() {
+  return [
+    `camera: ${state.camera}  ${state.size}   frames/s: ${state.camFps}`,
+    `hand model: ${state.model}   detections/s: ${state.detFps}`,
+    `hands seen: ${state.hands}`,
+    ...(state.gestures.length ? state.gestures : ['gesture: -']),
+    `pinch now: ${state.pinch ? 'YES' : 'no'}   pinches counted: ${state.pinches}`,
+    `field of view: ${hfovDeg}°  (joystick left/right)   mirror: ${mirror ? 'on' : 'off'} (joystick up)`,
+    `VR: ${renderer.xr.isPresenting ? 'on' : 'off'}`,
+    state.error ? `error: ${state.error}` : '',
+  ].filter(Boolean);
+}
+function show() {
+  const L = lines();
+  statusEl.textContent = L.join('\n');
+  const g = pc.getContext('2d');
+  g.fillStyle = '#14202d'; g.fillRect(0, 0, 1024, 640);
+  g.fillStyle = '#ffd27a'; g.font = 'bold 44px system-ui, sans-serif'; g.fillText('Hand-tracking test', 30, 60);
+  g.font = '30px ui-monospace, monospace';
+  L.forEach((l, k) => { g.fillStyle = /YES/.test(l) ? '#ff6b6b' : /error|FAIL/.test(l) ? '#ff9b9b' : '#e8eef2'; g.fillText(l.length > 60 ? l.slice(0, 59) + '…' : l, 30, 120 + k * 52); });
+  pTex.needsUpdate = true;
+}
+
+/* ---------- Remote / keyboard ---------- */
+const padPrev = {};
+function adjust(kind) {
+  if (kind === 'left') hfovDeg = Math.max(40, hfovDeg - 5);
+  if (kind === 'right') hfovDeg = Math.min(110, hfovDeg + 5);
+  if (kind === 'up') mirror = !mirror;
+  if (kind === 'button') previewPlane.visible = !previewPlane.visible;
+  show();
+}
+function pollPads() {
+  for (const pad of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+    if (!pad) continue;
+    const was = padPrev[pad.index] || { b: [], x: 0, y: 0 };
+    const pressed = pad.buttons.map(b => b.pressed || b.value > 0.5);
+    if (pressed.some((p, i) => p && !was.b[i])) adjust('button');
+    const x = pad.axes[0] || 0, zx = x > 0.5 ? 1 : x < -0.5 ? -1 : 0;
+    const y = pad.axes[1] || 0, zy = y > 0.5 ? 1 : y < -0.5 ? -1 : 0;
+    if (zx && zx !== was.x) adjust(zx < 0 ? 'left' : 'right');
+    if (zy < 0 && zy !== was.y) adjust('up');
+    padPrev[pad.index] = { b: pressed, x: zx, y: zy };
+  }
+}
+addEventListener('keydown', e => {
+  const k = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', Enter: 'button' }[e.key];
+  if (k) adjust(k);
+});
+
+renderer.xr.addEventListener('sessionstart', show);
+renderer.xr.addEventListener('sessionend', () => { camera.position.set(0, 1.6, 0); camera.rotation.set(0, 0, 0); show(); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+renderer.setAnimationLoop(() => {
+  pollPads();
+  detect();
+  const now = performance.now();
+  if (now - fpsT0 > 1000) {
+    state.camFps = Math.round(camFrames * 1000 / (now - fpsT0)); state.detFps = Math.round(detFrames * 1000 / (now - fpsT0));
+    camFrames = detFrames = 0; fpsT0 = now;
+  }
+  if (now - lastPanel > 300) { lastPanel = now; show(); }
+  renderer.render(scene, camera);
+});
+show();
+</script>
+</body>
+</html>
