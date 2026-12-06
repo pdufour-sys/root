@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Kudu Gallery Connect 4, hand gestures v1.05 (WebXR / Cardboard)</title>
+<title>Kudu Gallery Connect 4, hand gestures v1.07 (WebXR / Cardboard)</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
   #credits { margin-top: 6px; } #credits summary { cursor: pointer; color: #ffd27a; }
@@ -24,14 +24,13 @@
 </head>
 <body>
 <div id="info">
-  <b>Connect 4, version 1.05.</b> Play against the robot with <b>hand gestures</b>: you are <b style="color:#e7916b">orange</b>.<br>
+  <b>Connect 4, version 1.07.</b> Play against the robot with <b>hand gestures</b>: you are <b style="color:#e7916b">orange</b>.<br>
   <b>Set-up:</b> take the front cover off the headset so the phone's camera can see out, allow camera access,
   then press <b>ENTER VR</b> and put the phone in the headset.<br>
-  <b>Point:</b> hold one hand up in front of you; a green outline of it appears, with a ring in the crook between your
-  thumb and index finger (it stays put when you pinch). Move the ring onto a column.
-  <b>Choose, then confirm:</b> pinch (touch thumb to index finger) to choose that column: your disc waits above it.
-  Pinch the same column again, or give a thumbs-up, to drop it. Pinching another column just changes your choice.
-  Pinch <b>&minus;</b> or <b>+</b> (right of the board) to make the robot harder or easier.
+  <b>Look and pinch:</b> turn your head so the dot in the middle of your view is on a column; your disc
+  hovers above that column. Then hold one hand up where the camera can see it (a green outline appears) and
+  <b>pinch</b> (touch thumb to index finger) to drop the disc. Where your hand is doesn't matter, only where you look.
+  Look at <b>&minus;</b> or <b>+</b> (right of the board) and pinch to make the robot harder or easier.
   <b>New game:</b> a <b>thumbs-up</b> held for a second once a game is over, or pinch NEW GAME (left of the board);
   during a game, hold that pinch for a second.<br>
   With no hand in view, looking at a column's number for about a second also drops a disc, and the Bluetooth remote still works.
@@ -54,8 +53,8 @@ const ROOM = 24 * FT;              // 7.315 m
 const HALF = ROOM / 2;
 const EYE = 1.65;                  // eye height outside VR
 const S = 2;                       // board scale: twice the original 0.99 m x 0.86 m, so columns are easier to point at
-const BOARD_Z = -1.6;              // Connect 4 board, straight ahead
-const VERSION = '1.05';
+const BOARD_Z = -2.2;              // Connect 4 board, straight ahead, 2.2 m away
+const VERSION = '1.07';
 const C4_CELL = 0.13 * S;          // spacing between rows of holes
 const COL_STEP = 0.17 * S;         // spacing between columns: wider than rows, so columns are easier to tell apart
 const C4_MARGIN = 0.04 * S;        // border around the holes
@@ -684,7 +683,7 @@ const game = { board: new Int8Array(COLS * ROWS), heights: new Int8Array(COLS), 
                number: 1, moves: [], resultText: '' };
 const discs = [];                                  // disc meshes on the board
 const discAt = new Array(COLS * ROWS).fill(null);
-const HINT_HAND = 'Pinch a column to choose it, then pinch again (or thumbs-up) to drop';
+const HINT_HAND = 'Look at a column, then pinch to drop your disc';
 const HINT_GAZE = 'Look at a number above the board to drop your disc';
 const hint = () => (handReady() ? HINT_HAND : HINT_GAZE);
 
@@ -716,8 +715,8 @@ function drawStatus(l1, l2) {
   c.fillStyle = '#cfe8ff'; fit(l2, 160, 40, '');
   c.fillStyle = '#ffd27a'; c.font = '34px system-ui, sans-serif';
   c.fillText(`You ${s.you}   ·   Robot ${s.robot}   ·   Draws ${s.draw}`, 512, 216);
-  c.fillStyle = '#7f93a8'; c.font = '24px system-ui, sans-serif'; c.textAlign = 'right';
-  c.fillText(`v${VERSION}`, 1000, 36); c.textAlign = 'center';
+  c.fillStyle = '#ffffff'; c.font = 'bold 32px system-ui, sans-serif'; c.textAlign = 'right';
+  c.fillText(`v${VERSION}`, 996, 44); c.textAlign = 'center';
   const [handText, handColor] = handLine();
   c.fillStyle = handColor; fit(handText, 276, 32, '');
   panelTex.needsUpdate = true;
@@ -727,7 +726,7 @@ function drawStatus(l1, l2) {
 const moveCanvas = document.createElement('canvas'); moveCanvas.width = 512; moveCanvas.height = 1024;
 const moveTex = new THREE.CanvasTexture(moveCanvas); moveTex.colorSpace = THREE.SRGBColorSpace;
 const movePanel = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.2), new THREE.MeshBasicMaterial({ map: moveTex, transparent: true }));
-movePanel.position.set(-2.6, 1.45, 0.65);
+movePanel.position.set(-2.7, 1.4, 1.05);
 movePanel.lookAt(0, 1.5, 0);                       // turn it to face you
 movePanel.scale.setScalar(1.4);                    // larger: it is farther away now
 scene.add(movePanel);
@@ -1020,17 +1019,15 @@ function setHighlight(o, on) {
 function updateGaze(dt) {
   camera.getWorldPosition(gazeOrigin);
   const handOn = handActive();
-  if (handOn) {                                    // the ray from your eyes through the ring between thumb and index finger
-    gazeDir.copy(pointerLocal); camera.localToWorld(gazeDir); gazeDir.sub(gazeOrigin).normalize();
-  } else camera.getWorldDirection(gazeDir);       // no hand in view: where you look
-  reticle.visible = !handOn;
+  camera.getWorldDirection(gazeDir);               // you point with your head; the hand only pinches
+  reticle.visible = true;
   raycaster.set(gazeOrigin, gazeDir);
   const hit = raycaster.intersectObjects(targets, false)[0];
   let obj = hit ? hit.object : null;
-  // With the hand: stay on the current column until the ring is well into the next one (no flicker at the edges)
+  // Stay on the current column until your gaze is clearly into the next one (no flicker at the edges)
   const isCol = o => o && (o.userData.type === 'column' || o.userData.type === 'label');
-  if (handOn && isCol(obj) && isCol(hovered) && obj.userData.col !== hovered.userData.col &&
-      Math.abs(gazeOrigin.x + gazeDir.x * (BOARD_Z - gazeOrigin.z) / gazeDir.z - colX(hovered.userData.col)) < 0.7 * COL_STEP) obj = hovered;   // x where the ray meets the board
+  if (isCol(obj) && isCol(hovered) && obj.userData.col !== hovered.userData.col &&
+      Math.abs(gazeOrigin.x + gazeDir.x * (BOARD_Z - gazeOrigin.z) / gazeDir.z - colX(hovered.userData.col)) < 0.6 * COL_STEP) obj = hovered;   // x where the ray meets the board
   if (obj !== hovered) { setHighlight(hovered, false); hovered = obj; dwell = 0; dwellLocked = false; }
   const sel = isSelectable(hovered);
   setHighlight(hovered, sel);
@@ -1169,7 +1166,7 @@ function handLine() {                              // the bottom line of the sta
   if (hand.camera !== 'on') return ['Hand control off (no camera): look at a number to play', '#ff9b7a'];
   if (hand.model === 'failed') return ['Hand tracker failed to load: look at a number to play', '#ff9b7a'];
   if (!recognizer) return ['Hand control: loading the hand tracker…', '#9fb6cc'];
-  return handActive() ? ['Hand seen: pinch to choose a column, pinch again to drop', '#7dffb0']
+  return handActive() ? ['Hand seen: look at a column and pinch', '#7dffb0']
                       : ['Hand control ready: hold a hand up in front of you', '#9fb6cc'];
 }
 let lastHandLine = null;
@@ -1293,31 +1290,26 @@ const hoverLog = [];                               // recent history: [time, obj
 function aimedTarget(now) {
   // Closing the fingers can nudge the ring sideways. If the wrist stayed put (only the fingers moved),
   // press what the ring was on just before the pinch; if the whole hand moved, press what it is on now.
-  let before = null;
-  for (const e of hoverLog) if (now - e[0] >= AIM_LOOKBACK_MS) before = e;
-  const steady = before && Math.hypot(lmPts[0].x - before[2], lmPts[0].y - before[3]) < 0.025;
-  if (steady && isSelectable(before[1])) return before[1];
-  return isSelectable(hovered) ? hovered : null;
+  return isSelectable(hovered) ? hovered : null;   // what you are looking at
 }
 function updateHandControls(now) {
   const active = handActive();
   handRoot.visible = active;
   refreshHandLine();
   if (!active) { pinching = false; hold = null; thumbSince = 0; setPtrArc(0); return; }
-  ptr.position.copy(pointerLocal);
+  ptr.visible = false;                             // no pointing ring: you aim with your head
   const was = pinching;
   pinching = pinching ? hand.ratio < PINCH_OFF : hand.ratio < PINCH_ON;   // two thresholds, so it doesn't flicker
   if (pinching && !was) {
     startAudio();
     const target = aimedTarget(now);
     if (target && target.userData.type === 'button' && !game.over && game.moves.length > 0) hold = { target, t0: now };
-    else if (target && (target.userData.type === 'column' || target.userData.type === 'label')) chooseOrDrop(target.userData.col);
     else if (target) activate(target);
   }
   if (!pinching) hold = null;
   // A thumbs-up held for a second starts a new game once the game is over
   // ...and, during your turn, a thumbs-up held briefly drops the disc on the chosen column
-  const confirmUp = chosenCol !== null && canPlayCol(chosenCol);
+  const confirmUp = false;                         // (thumbs-up is only for a new game)
   const thumbsUp = hand.gesture === 'Thumb_Up' && hand.gestureScore > 0.6 && ((game.over && !game.busy) || confirmUp);
   thumbSince = thumbsUp ? (thumbSince || now) : 0;
   let progress = 0;
@@ -1330,6 +1322,7 @@ function updateHandControls(now) {
     if (progress >= 1) { thumbSince = 0; progress = 0; startAudio(); if (confirmUp) playerMove(chosenCol); else newGame(); }
   }
   setPtrArc(progress);
+  if (progress > 0) updateReticle(progress, true);   // held gestures fill the ring around the dot
   // Colours: hand red while pinching; ring green over something you can press
   const over = isSelectable(hovered);
   jointMat.color.setHex(pinching ? PINCH_RED : HAND_GREEN); boneMat.color.setHex(pinching ? PINCH_RED : HAND_GREEN);
