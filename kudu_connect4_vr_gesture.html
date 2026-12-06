@@ -51,20 +51,21 @@ const FT = 0.3048;
 const ROOM = 24 * FT;              // 7.315 m
 const HALF = ROOM / 2;
 const EYE = 1.65;                  // eye height outside VR
-const BOARD_Z = -1.35;             // Connect 4 board, straight ahead
-const C4_CELL = 0.13;              // spacing between holes
-const C4_MARGIN = 0.04;            // blue border around the holes
-const BOARD_W = 7 * C4_CELL + 2 * C4_MARGIN;   // 0.99 m wide
-const BOARD_H = 6 * C4_CELL + 2 * C4_MARGIN;   // 0.86 m tall
-const BOARD_Y0 = 0.72;             // bottom edge of the blue panels
-const BOARD_TOP = BOARD_Y0 + BOARD_H;          // 1.58 m, just below eye level
-const DISC_R = 0.054, DISC_T = 0.022;          // disc radius and thickness
-const HOLE_R = 0.05;               // holes are a little smaller than the discs, as on the real board
-const GAP = 0.028, PANEL_T = 0.012;            // slot between the front and back panels; panel thickness
+const S = 3;                       // board scale: three times the original 0.99 m x 0.86 m, so columns are easier to point at
+const BOARD_Z = -2.0;              // Connect 4 board, straight ahead (farther back, so the whole big board fits in view)
+const C4_CELL = 0.13 * S;          // spacing between holes
+const C4_MARGIN = 0.04 * S;        // border around the holes
+const BOARD_W = 7 * C4_CELL + 2 * C4_MARGIN;   // 2.97 m wide
+const BOARD_H = 6 * C4_CELL + 2 * C4_MARGIN;   // 2.58 m tall
+const BOARD_Y0 = 0.12;             // bottom edge of the panels
+const BOARD_TOP = BOARD_Y0 + BOARD_H;          // 2.70 m; the board's middle is near eye level
+const DISC_R = 0.054 * S, DISC_T = 0.022 * S;          // disc radius and thickness
+const HOLE_R = 0.05 * S;               // holes are a little smaller than the discs, as on the real board
+const GAP = 0.028 * S, PANEL_T = 0.012 * S;            // slot between the front and back panels; panel thickness
 const DWELL_SECONDS = 1.3;         // gaze-and-hold time to select
 const ROBOT_DEPTH = 5;             // how many moves ahead the robot looks (1 = easy ... 7 = strong)
 const ROBOT_MISTAKE_RATE = 0.15;   // starting chance the robot plays a random column; adjustable in VR (0 = strongest)
-const GRAVITY = 9.8 * 0.7;         // slightly slowed so drops are visible
+const GRAVITY = 9.8 * 0.7 * S;     // scaled with the board, so a drop takes as long as on the small board
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -415,10 +416,10 @@ const robot = (() => {
   const lens = new THREE.Mesh(new THREE.SphereGeometry(0.016, 16, 10), lensMat);
   lens.position.set(0, 0.022, 0); nozzle.add(lens);  // the laser starts here
 
-  R.position.set(1.75, 0, -0.75);
+  R.position.set(2.5, 0, -0.1);
   R.lookAt(0, 0, 0);                               // body faces the centre of the room
   scene.add(R);
-  const shadow = makeBlob(0.45, 0.5); shadow.position.set(1.75, 0.004, -0.75); scene.add(shadow);
+  const shadow = makeBlob(0.45, 0.5); shadow.position.set(2.5, 0.004, -0.1); scene.add(shadow);
 
   // Laser beam: a bright core and a soft glow, stretched from the emitter to the target each frame
   const beamMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -492,29 +493,29 @@ const frameBlue = new THREE.MeshStandardMaterial({ color: 0x5e4430, roughness: 0
     p.position.set(0, BOARD_Y0, z);
     scene.add(p);
   }
-  const depth = GAP + 2 * PANEL_T + 0.02;
+  const depth = GAP + 2 * PANEL_T + 0.02 * S;
   for (const s of [-1, 1]) {                       // side uprights (legs) and feet
-    const up = new THREE.Mesh(new THREE.BoxGeometry(0.05, BOARD_TOP + 0.03, depth), frameBlue);
-    up.position.set(s * (BOARD_W / 2 + 0.025), (BOARD_TOP + 0.03) / 2, BOARD_Z);
+    const up = new THREE.Mesh(new THREE.BoxGeometry(0.05 * S, BOARD_TOP + 0.03 * S, depth), frameBlue);
+    up.position.set(s * (BOARD_W / 2 + 0.025 * S), (BOARD_TOP + 0.03 * S) / 2, BOARD_Z);
     scene.add(up);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.55), frameBlue);
-    foot.position.set(s * (BOARD_W / 2 + 0.025), 0.025, BOARD_Z);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.08 * S, 0.05 * S, 0.55 * S), frameBlue);
+    foot.position.set(s * (BOARD_W / 2 + 0.025 * S), 0.025 * S, BOARD_Z);
     scene.add(foot);
   }
-  const sh = makeBlob(0.8, 0.3); sh.position.set(0, 0.004, BOARD_Z); scene.add(sh);
+  const sh = makeBlob(0.8 * S, 0.3); sh.position.set(0, 0.004, BOARD_Z); scene.add(sh);
 }
 
 // The slider bar along the bottom; it slides out sideways to release the discs for a new game
-const RAIL_OUT = BOARD_W + 0.1;
-const rail = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W - 0.01, 0.08, GAP - 0.004), frameBlue);
-rail.position.set(0, BOARD_Y0 + 0.01, BOARD_Z);    // top edge sits just under the bottom row of discs
+const RAIL_OUT = BOARD_W + 0.1 * S;
+const rail = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W - 0.01 * S, 0.08 * S, GAP - 0.004 * S), frameBlue);
+rail.position.set(0, BOARD_Y0 + 0.01 * S, BOARD_Z);    // top edge sits just under the bottom row of discs
 scene.add(rail);
 let railTarget = 0;
 
 // Discs: a red or yellow cylinder with a raised ring on each face
 const discGeo = new THREE.CylinderGeometry(DISC_R, DISC_R, DISC_T, 40);
 discGeo.rotateX(Math.PI / 2);                      // flat faces toward the player
-const ringGeo = new THREE.TorusGeometry(DISC_R * 0.68, 0.0035, 8, 40);
+const ringGeo = new THREE.TorusGeometry(DISC_R * 0.68, 0.0035 * S, 8, 40);
 const DISC_COLORS = { [HUMAN]: 0xc0532b, [AI]: 0x1f5fa8 };   // you orange, computer blue (as in four_in_a_row.html)
 function makeDisc(player) {
   const mat = new THREE.MeshStandardMaterial({ color: DISC_COLORS[player], roughness: 0.3, metalness: 0.05,
@@ -526,7 +527,7 @@ function makeDisc(player) {
 }
 // Translucent "ghost" disc showing where your disc will go
 const ghost = new THREE.Mesh(discGeo, new THREE.MeshStandardMaterial({ color: DISC_COLORS[HUMAN], transparent: true, opacity: 0.45, depthWrite: false }));
-ghost.position.set(0, BOARD_TOP + 0.075, BOARD_Z);
+ghost.position.set(0, BOARD_TOP + 0.075 * S, BOARD_Z);
 ghost.visible = false;
 scene.add(ghost);
 
@@ -545,17 +546,17 @@ function columnLabelTexture(n) {
 const targets = [];
 const colLabels = [];
 const hitMat = new THREE.MeshBasicMaterial();
-const ZONE_H = BOARD_H + 0.22;                     // the column on the board plus the space just above it
+const ZONE_H = BOARD_H + 0.2;                           // the column on the board plus the space just above it
 for (let c = 0; c < COLS; c++) {
   // Number label, raised above the board so you only look at it on purpose: hold your gaze here to drop
-  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.1375),
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.275),
     new THREE.MeshBasicMaterial({ map: columnLabelTexture(c + 1), transparent: true, opacity: 0.55, depthWrite: false }));
-  label.position.set(colX(c), BOARD_TOP + 0.3, BOARD_Z + 0.03);
+  label.position.set(colX(c), BOARD_TOP + 0.45, BOARD_Z + 0.03 * S);
   label.userData = { type: 'label', col: c, dwell: true };
   scene.add(label); colLabels.push(label); targets.push(label);
   // The column (and the space just above it): shows where your disc would go; tap to drop, no gaze-hold,
   // so you can study the board as long as you like
-  const zone = new THREE.Mesh(new THREE.BoxGeometry(C4_CELL, ZONE_H, 0.2), hitMat);
+  const zone = new THREE.Mesh(new THREE.BoxGeometry(C4_CELL, ZONE_H, 0.2 * S), hitMat);
   zone.position.set(colX(c), BOARD_Y0 + ZONE_H / 2, BOARD_Z);
   zone.visible = false;                            // not drawn, but the gaze ray still hits it
   zone.userData = { type: 'column', col: c, dwell: false };
@@ -575,21 +576,24 @@ const btnBaseMat = new THREE.MeshStandardMaterial({ color: 0x1d6f42, emissive: 0
 const btnLabelMat = new THREE.MeshStandardMaterial({ map: labelTexture('NEW GAME'), emissive: 0x40ff90, emissiveIntensity: 0 });
 const button = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.05),
   [btnBaseMat, btnBaseMat, btnBaseMat, btnBaseMat, btnLabelMat, btnBaseMat]);
-button.position.set(-0.95, 1.03, -1.0);
+button.position.set(-2.0, 1.03, -1.1);
 button.rotation.order = 'YXZ';
-button.rotation.set(-0.5, Math.atan2(0.95, 1.0), 0);   // tilted up and turned toward you
+button.rotation.set(-0.5, Math.atan2(2.0, 1.1), 0);   // tilted up and turned toward you
+button.scale.setScalar(1.5);
 button.userData = { type: 'button', dwell: true };
 scene.add(button); targets.push(button);
 {
   const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.98, 20), dark);
-  ped.position.set(-0.95, 0.49, -1.0); scene.add(ped);
+  ped.position.set(-2.0, 0.49, -1.1); scene.add(ped);
 }
 
 /* ---------- Message panel above the board ---------- */
 const panelCanvas = document.createElement('canvas'); panelCanvas.width = 1024; panelCanvas.height = 304;
 const panelTex = new THREE.CanvasTexture(panelCanvas); panelTex.colorSpace = THREE.SRGBColorSpace;
 const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.386), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }));
-panel.position.set(0, BOARD_TOP + 0.65, BOARD_Z - 0.1);
+panel.position.set(-2.05, 1.95, -1.15);           // left of the board, just above eye level
+panel.lookAt(0, EYE, 0);
+panel.scale.setScalar(1.5);                       // larger: it is farther away now
 scene.add(panel);
 
 /* =========================================================================
@@ -715,7 +719,7 @@ function drawStatus(l1, l2) {
 const moveCanvas = document.createElement('canvas'); moveCanvas.width = 512; moveCanvas.height = 1024;
 const moveTex = new THREE.CanvasTexture(moveCanvas); moveTex.colorSpace = THREE.SRGBColorSpace;
 const movePanel = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.2), new THREE.MeshBasicMaterial({ map: moveTex, transparent: true }));
-movePanel.position.set(-1.55, 1.45, -0.75);
+movePanel.position.set(-2.45, 1.45, 0.25);
 movePanel.lookAt(0, 1.5, 0);                       // turn it to face you
 scene.add(movePanel);
 
@@ -781,7 +785,7 @@ function dropDisc(c, player, onSettled, held = false) {
   game.moves.push({ player, col: c, row: r });
   drawMoves();
   const d = makeDisc(player);
-  d.position.set(colX(c), BOARD_TOP + 0.075, BOARD_Z);
+  d.position.set(colX(c), BOARD_TOP + 0.075 * S, BOARD_Z);
   Object.assign(d.userData, { mode: 'board', vy: 0, restY: rowY(r), landed: false, settled: false, onSettled, held, appear: held ? 0 : 1 });
   if (held) d.scale.setScalar(0.01);               // a held disc grows into view, then waits to be zapped
   scene.add(d); discs.push(d); discAt[i] = d;
@@ -801,7 +805,8 @@ function updateDiscs(dt, t) {
     if (d.position.y <= u.restY) {
       d.position.y = u.restY;
       if (!u.landed) { u.landed = true; if (u.mode === 'board') playAt(SND.clack, d, 0.9); }
-      if (Math.abs(u.vy) < 0.35) {
+      u.bounces = (u.bounces || 0) + 1;
+      if (Math.abs(u.vy) < 0.35 * S || u.bounces >= 3) {   // settle after a small bounce (or three at most)
         u.vy = 0; u.settled = true;
         if (u.onSettled) { const f = u.onSettled; u.onSettled = null; f(); }
       } else u.vy = -u.vy * 0.25;                  // small bounce
@@ -836,7 +841,7 @@ function robotTurn() {
   setTimeout(() => {
     const c = robotChoose();
     robot.thinking = false;
-    const target = new THREE.Vector3(colX(c), BOARD_TOP + 0.075, BOARD_Z);
+    const target = new THREE.Vector3(colX(c), BOARD_TOP + 0.075 * S, BOARD_Z);
     const d = dropDisc(c, AI, () => { setTimeout(() => { robot.lookTarget = null; }, 800); afterMove(c); }, true);
     robot.lookTarget = target;                     // turn her head toward the disc
     setTimeout(() => {
@@ -902,8 +907,9 @@ try { const saved = localStorage.getItem('c4.mistakePct'); if (saved !== null &&
 const levelName = p => p === 0 ? 'Expert' : p <= 10 ? 'Hard' : p <= 25 ? 'Medium' : 'Easy';
 
 const diffGroup = new THREE.Group();
-diffGroup.position.set(0.95, 1.0, -1.2);          // low enough that the laser passes above it
+diffGroup.position.set(2.05, 1.0, -1.15);          // low enough that the laser passes above it
 diffGroup.lookAt(0, 1.5, 0);                       // face you
+diffGroup.scale.setScalar(1.8);                    // bigger buttons, easier to point at
 scene.add(diffGroup);
 const diffCanvas = document.createElement('canvas'); diffCanvas.width = 512; diffCanvas.height = 256;
 const diffTex = new THREE.CanvasTexture(diffCanvas); diffTex.colorSpace = THREE.SRGBColorSpace;
