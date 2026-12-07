@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>ASL letter test v1.00 (WebXR / Cardboard)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+  #info { position: absolute; top: 8px; left: 8px; z-index: 10; color: #fff; background: rgba(0,0,0,.6);
+          padding: 6px 10px; border-radius: 6px; font-size: 13px; max-width: 72vw; line-height: 1.4; }
+  #info button { font: inherit; font-weight: 600; padding: 1px 8px; border-radius: 5px; border: 0; background: #2b5fa8; color: #fff; }
+  #camStatus { color: #ffd27a; }
+  #results { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; color: #cfe8ff; margin-top: 4px; max-height: 35vh; overflow: auto; }
+  #preview { position: absolute; right: 8px; bottom: 64px; z-index: 10; width: 24vw; max-width: 200px; display: none; }
+  #preview video { width: 100%; display: block; border-radius: 6px; background: #111; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">
+  <b>ASL letter test, version 1.00.</b> Checks whether the hand tracker can read the finger-spelled letters
+  <b>A, D, I, W</b> when each is held still for 2 seconds, and whether other gestures (fist, thumbs-up, pinch,
+  open palm, pointing up, V sign) are wrongly read as letters.<br>
+  <b>Set-up:</b> headset front cover off, allow camera access, press <b>ENTER VR</b>. Hold your hand up in front of you
+  with the back of the hand toward the camera, as you would for the game.<br>
+  <b>Live mode</b> (at the start): the panel shows which fingers look straight or bent, which letter it sees, and a 2-second timer.<br>
+  <b>Test:</b> tap the screen (or press a remote button, or the button below) to start. You'll be asked for 18 hand shapes
+  in random order: each letter 3 times and each other gesture once. Make the shape and hold it until the next prompt.
+  The results appear on the panel and, after you leave VR, below.<br>
+  Camera: <span id="camStatus">starting&hellip;</span> <button id="camBtn">Start camera</button>
+  <button id="testBtn">Start test</button>
+  <div id="results"></div>
+</div>
+<div id="preview"><video id="video" playsinline muted></video></div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const VERSION = '1.00';
+const HOLD_MS = 2000;                 // a letter must be held this long to count
+const DROPOUT_MS = 300;               // brief misreads shorter than this don't restart the timer
+const READY_MS = 1500, WINDOW_MS = 7000, DISTRACTOR_MS = 5000;   // test timing per prompt
+const LETTERS = ['A', 'D', 'I', 'W'];
+const DISTRACTORS = [
+  ['fist', 'Make a fist, thumb across the fingers'],
+  ['thumbs-up', 'Thumbs-up'],
+  ['pinch', 'Pinch: thumb tip on index fingertip'],
+  ['open palm', 'Open hand, fingers spread'],
+  ['pointing up', 'Point up with your index finger'],
+  ['V sign', 'V sign: index and middle up'],
+];
+const LETTER_HOW = {
+  A: 'A: fist, thumb up the side of the index finger',
+  D: 'D: index up, other fingertips touching the thumb',
+  I: 'I: little finger up, others in a fist',
+  W: 'W: index, middle, ring up; thumb holds the little finger',
+};
+
+/* ---------- Scene: dark room, a head-locked panel, the hand outline ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x10161f);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0, 1.6, 0);
+scene.add(camera);
+const grid = new THREE.GridHelper(20, 40, 0x335066, 0x1d2b38); scene.add(grid);
+
+const panelCanvas = document.createElement('canvas'); panelCanvas.width = 1024; panelCanvas.height = 560;
+const panelTex = new THREE.CanvasTexture(panelCanvas); panelTex.colorSpace = THREE.SRGBColorSpace;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.45),
+  new THREE.MeshBasicMaterial({ map: panelTex, transparent: true, depthTest: false }));
+panel.position.set(0, 0.3, -1.15); panel.renderOrder = 900;
+camera.add(panel);                                  // stays at the top of your view
+
+const handRoot = new THREE.Group(); handRoot.visible = false; camera.add(handRoot);
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+const jointMat = new THREE.MeshBasicMaterial({ color: 0x50ff90, depthTest: false, transparent: true });
+const joints = Array.from({ length: 21 }, (_, i) => {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(i % 4 === 0 && i ? 0.008 : 0.0055, 10, 8), jointMat);
+  m.renderOrder = 998; handRoot.add(m); return m;
+});
+const bonePos = new Float32Array(BONES.length * 6);
+const boneGeo = new THREE.BufferGeometry(); boneGeo.setAttribute('position', new THREE.BufferAttribute(bonePos, 3));
+const boneMat = new THREE.LineBasicMaterial({ color: 0x50ff90, depthTest: false, transparent: true, opacity: 0.7 });
+const boneLines = new THREE.LineSegments(boneGeo, boneMat); boneLines.renderOrder = 997; boneLines.frustumCulled = false;
+handRoot.add(boneLines);
+
+/* ---------- Camera and MediaPipe hand tracker ---------- */
+const MP_BUNDLE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs';
+const MP_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
+const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
+const HAND_DIST = 0.5, CAM_HFOV = 70, HAND_LOST_MS = 350;
+const video = document.getElementById('video');
+const camStatusEl = document.getElementById('camStatus');
+const st = { camera: 'off', model: 'not loaded', error: '', lastSeen: -1e9, mpLabel: '', mpScore: 0, fingers: null, letter: null };
+let recognizer = null;
+const handSeen = () => performance.now() - st.lastSeen < HAND_LOST_MS;
+function showCam() {
+  camStatusEl.textContent = (st.camera !== 'on' ? st.camera : recognizer ? `on, hand tracker ready (${st.model})` :
+    st.model === 'failed' ? 'on, but the hand tracker failed to load' : 'on, loading the hand tracker…') + (st.error ? ` — ${st.error}` : '');
+  document.getElementById('camBtn').style.display = st.camera === 'on' ? 'none' : '';
+}
+async function startCamera() {
+  if (st.camera === 'on' || st.camera === 'starting') return;
+  st.camera = 'starting'; showCam();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } } });
+    document.getElementById('preview').style.display = 'block';
+    video.srcObject = stream; await video.play();
+    st.camera = 'on'; st.error = '';
+  } catch (e) { st.camera = 'off'; st.error = `camera: ${e.message || e}`; }
+  showCam();
+  if (st.camera !== 'on' || recognizer) return;
+  try {
+    const { FilesetResolver, GestureRecognizer } = await import(MP_BUNDLE);
+    const files = await FilesetResolver.forVisionTasks(MP_WASM);
+    for (const delegate of ['GPU', 'CPU']) {
+      try {
+        recognizer = await GestureRecognizer.createFromOptions(files, {
+          baseOptions: { modelAssetPath: MP_MODEL, delegate }, runningMode: 'VIDEO', numHands: 1 });
+        st.model = delegate; st.error = ''; break;
+      } catch (e) { st.error = `hand tracker (${delegate}): ${e.message || e}`; }
+    }
+    if (!recognizer) st.model = 'failed';
+  } catch (e) { st.model = 'failed'; st.error = `hand tracker: ${e.message || e}`; }
+  showCam();
+}
+document.getElementById('camBtn').addEventListener('click', startCamera);
+
+/* ---------- Reading the hand shape from the 3-D hand points ----------
+   MediaPipe's "world" landmarks are in metres around the hand, so they don't depend on how far
+   the hand is from the camera. A finger counts as straight when its base segment and its tip
+   segment point the same way (bend under 40°), and bent when they differ by more than 75°. */
+const v = (a, b) => [b.x - a.x, b.y - a.y, b.z - a.z];
+const dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+function angleDeg(p, q) {
+  const d = p[0] * q[0] + p[1] * q[1] + p[2] * q[2], n = Math.hypot(...p) * Math.hypot(...q) || 1;
+  return Math.acos(Math.max(-1, Math.min(1, d / n))) * 180 / Math.PI;
+}
+const FINGERS = { index: [5, 6, 7, 8], middle: [9, 10, 11, 12], ring: [13, 14, 15, 16], little: [17, 18, 19, 20] };
+function fingerStates(W) {
+  const out = {};
+  for (const [name, [m, p, d, t]] of Object.entries(FINGERS)) {
+    const bend = angleDeg(v(W[m], W[p]), v(W[d], W[t]));
+    out[name] = bend < 40 ? 'straight' : bend > 75 ? 'bent' : 'unsure';
+  }
+  return out;
+}
+function classify(W) {
+  const f = fingerStates(W), palm = dist(W[0], W[9]) || 1;
+  const S = n => f[n] === 'straight', B = n => f[n] === 'bent';
+  let letter = null;
+  if (S('little') && B('index') && B('middle') && B('ring')) letter = 'I';
+  else if (S('index') && S('middle') && S('ring') && B('little')) letter = 'W';
+  else if (S('index') && B('middle') && B('ring') && B('little') && dist(W[4], W[12]) < 0.35 * palm) letter = 'D';
+  else if (B('index') && B('middle') && B('ring') && B('little') &&
+           dist(W[4], W[6]) < dist(W[4], W[10]) &&      // thumb lies along the index side, not across the fingers
+           dist(W[4], W[5]) < 0.8 * palm &&             // ...close to the hand
+           dist(W[4], W[0]) < 1.1 * dist(W[6], W[0]))   // ...and not sticking up (thumbs-up)
+    letter = 'A';
+  let thumb = 'side';
+  if (dist(W[4], W[8]) < 0.3 * palm) thumb = 'on index tip';
+  else if (dist(W[4], W[12]) < 0.35 * palm) thumb = 'on middle tip';
+  else if (dist(W[4], W[0]) > 1.1 * dist(W[6], W[0])) thumb = 'out / up';
+  else if (dist(W[4], W[10]) <= dist(W[4], W[6])) thumb = 'across fingers';
+  return { letter, fingers: f, thumb };
+}
+
+/* ---------- Detection, one camera frame at a time ---------- */
+let lastVideoTime = -1;
+function detect(now) {
+  if (!recognizer || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  let res;
+  try { res = recognizer.recognizeForVideo(video, now); } catch (e) { st.error = `tracking: ${e.message || e}`; return; }
+  const lm = res.landmarks && res.landmarks[0], W = res.worldLandmarks && res.worldLandmarks[0];
+  if (!lm || !W) return;
+  st.lastSeen = now;
+  const g = res.gestures && res.gestures[0] && res.gestures[0][0];
+  st.mpLabel = g ? g.categoryName : ''; st.mpScore = g ? g.score : 0;
+  const c = classify(W);
+  st.fingers = c.fingers; st.thumb = c.thumb; st.letter = c.letter;
+  const pw = 2 * HAND_DIST * Math.tan(THREE.MathUtils.degToRad(CAM_HFOV) / 2);
+  const ph = pw * (video.videoWidth && video.videoHeight ? video.videoHeight / video.videoWidth : 0.75);
+  const P = lm.map(l => new THREE.Vector3((l.x - 0.5) * pw, (0.5 - l.y) * ph, -HAND_DIST));
+  P.forEach((p, i) => joints[i].position.copy(p));
+  BONES.forEach(([a, b], k) => bonePos.set([P[a].x, P[a].y, P[a].z, P[b].x, P[b].y, P[b].z], 6 * k));
+  boneGeo.attributes.position.needsUpdate = true;
+}
+
+/* ---------- Holding a letter: it must stay the same for 2 s (brief misreads forgiven) ---------- */
+const hold = { letter: null, since: 0, lastSame: 0, fired: false };
+let onLetter = null;                                // called once when a letter has been held for 2 s
+function updateHold(now) {
+  const L = handSeen() ? st.letter : null;
+  if (L && L === hold.letter) hold.lastSame = now;
+  else if (L) { hold.letter = L; hold.since = now; hold.lastSame = now; hold.fired = false; }
+  else if (hold.letter && now - hold.lastSame > DROPOUT_MS) { hold.letter = null; hold.fired = false; }
+  if (hold.letter && !hold.fired && now - hold.since >= HOLD_MS) {
+    hold.fired = true;
+    if (onLetter) onLetter(hold.letter);
+  }
+}
+const holdProgress = now => hold.letter && !hold.fired ? Math.min(1, (now - hold.since) / HOLD_MS) : hold.fired ? 1 : 0;
+
+/* ---------- The test ---------- */
+const test = { running: false, done: false, list: [], k: 0, phase: '', t0: 0, results: [] };
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function startTest() {
+  if (test.running) return;
+  const list = [];
+  for (const L of LETTERS) for (let r = 0; r < 3; r++) list.push({ kind: 'letter', want: L, say: LETTER_HOW[L] });
+  for (const [name, say] of DISTRACTORS) list.push({ kind: 'other', want: name, say });
+  Object.assign(test, { running: true, done: false, list: shuffle(list), k: 0, phase: 'ready', t0: performance.now(), results: [] });
+  hold.letter = null; hold.fired = false;
+  document.getElementById('results').textContent = 'Test running…';
+}
+onLetter = L => {
+  if (!test.running || test.phase !== 'show') return;
+  const p = test.list[test.k];
+  p.got = p.got || [];
+  p.got.push(L);
+  if (p.kind === 'letter') finishPrompt(L === p.want ? 'correct' : `read as ${L}`);
+};
+function finishPrompt(outcome) {
+  const p = test.list[test.k];
+  test.results.push({ kind: p.kind, want: p.want, outcome, seconds: ((performance.now() - test.t0) / 1000).toFixed(1) });
+  test.k++; test.phase = 'ready'; test.t0 = performance.now();
+  hold.letter = null; hold.fired = false;
+  if (test.k >= test.list.length) { test.running = false; test.done = true; showResults(); }
+}
+function updateTest(now) {
+  if (!test.running) return;
+  const p = test.list[test.k];
+  if (test.phase === 'ready' && now - test.t0 >= READY_MS) { test.phase = 'show'; test.t0 = now; hold.letter = null; hold.fired = false; }
+  else if (test.phase === 'show') {
+    const limit = p.kind === 'letter' ? WINDOW_MS : DISTRACTOR_MS;
+    if (now - test.t0 >= limit) finishPrompt(p.kind === 'letter' ? 'not read' : (p.got && p.got.length ? `false: ${p.got.join(', ')}` : 'ok (no letter)'));
+  }
+}
+function summary() {
+  const lines = [`ASL letter test v${VERSION}, ${new Date().toLocaleString()}`];
+  for (const L of LETTERS) {
+    const r = test.results.filter(x => x.want === L);
+    const ok = r.filter(x => x.outcome === 'correct').length;
+    lines.push(`${L}: ${ok}/${r.length} correct` + (ok < r.length ? ` (${r.filter(x => x.outcome !== 'correct').map(x => x.outcome).join('; ')})` : ''));
+  }
+  const others = test.results.filter(x => x.kind === 'other');
+  const bad = others.filter(x => x.outcome.startsWith('false'));
+  lines.push(`Other gestures read as a letter: ${bad.length}/${others.length}` + (bad.length ? ` (${bad.map(x => `${x.want} → ${x.outcome.slice(7)}`).join('; ')})` : ''));
+  return lines;
+}
+function showResults() {
+  const text = summary().join('\n') + '\n\nEach prompt:\n' +
+    test.results.map((x, i) => `${i + 1}. ${x.want}: ${x.outcome}`).join('\n');
+  document.getElementById('results').textContent = text;
+  try { localStorage.setItem('asl.lastResults', text); } catch (e) { /* no storage */ }
+}
+try { const prev = localStorage.getItem('asl.lastResults'); if (prev) document.getElementById('results').textContent = 'Last results:\n' + prev; } catch (e) { /* no storage */ }
+
+/* ---------- Panel ---------- */
+function drawPanel(now) {
+  const g = panelCanvas.getContext('2d'), W = 1024, H = 560;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = 'rgba(16,24,36,0.88)'; g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 28); g.fill();
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillStyle = '#fff'; g.font = 'bold 30px system-ui, sans-serif'; g.textAlign = 'right'; g.fillText(`v${VERSION}`, W - 28, 44); g.textAlign = 'left';
+  if (test.running) {
+    const p = test.list[test.k];
+    g.fillStyle = '#9fb6cc'; g.font = '30px system-ui, sans-serif'; g.fillText(`Test: ${test.k + 1} of ${test.list.length}`, 32, 50);
+    if (test.phase === 'ready') {
+      g.fillStyle = '#ffd27a'; g.font = 'bold 64px system-ui, sans-serif'; g.fillText('Get ready…', 32, 140);
+      g.fillStyle = '#fff'; g.font = '38px system-ui, sans-serif'; g.fillText(`Next: ${p.say}`, 32, 200);
+    } else {
+      const left = ((p.kind === 'letter' ? WINDOW_MS : DISTRACTOR_MS) - (now - test.t0)) / 1000;
+      g.fillStyle = '#ffd27a'; g.font = 'bold 64px system-ui, sans-serif';
+      g.fillText(p.kind === 'letter' ? `Show the letter ${p.want}` : `Show: ${p.want}`, 32, 140);
+      g.fillStyle = '#fff'; g.font = '34px system-ui, sans-serif'; g.fillText(p.say, 32, 196);
+      g.fillStyle = '#9fb6cc'; g.fillText(`${Math.max(0, left).toFixed(0)} s left`, 32, 244);
+    }
+  } else if (test.done) {
+    g.fillStyle = '#ffd27a'; g.font = 'bold 40px system-ui, sans-serif'; g.fillText('Results', 32, 56);
+    g.fillStyle = '#fff'; g.font = '28px system-ui, sans-serif';
+    summary().slice(1).forEach((l, i) => g.fillText(l.length > 66 ? l.slice(0, 65) + '…' : l, 32, 96 + i * 34));
+    g.fillStyle = '#9fb6cc'; g.font = '22px system-ui, sans-serif'; g.fillText('Tap to test again. Full results are on the page after you leave VR.', 32, 268);
+  } else {
+    g.fillStyle = '#fff'; g.font = 'bold 40px system-ui, sans-serif'; g.fillText('Live mode', 32, 56);
+    g.fillStyle = '#9fb6cc'; g.font = '28px system-ui, sans-serif'; g.fillText('Tap the screen or press a remote button to start the test', 32, 100);
+  }
+  // Live readout (always shown at the bottom)
+  const y0 = 300;
+  g.fillStyle = 'rgba(159,182,204,0.4)'; g.fillRect(32, y0 - 20, W - 64, 2);
+  if (!recognizer) { g.fillStyle = '#ff9b7a'; g.font = '32px system-ui, sans-serif'; g.fillText(`Camera ${st.camera}, hand tracker ${st.model}`, 32, y0 + 30); }
+  else if (!handSeen()) { g.fillStyle = '#9fb6cc'; g.font = '32px system-ui, sans-serif'; g.fillText('Hold your hand up in front of you', 32, y0 + 30); }
+  else {
+    g.font = '28px system-ui, sans-serif';
+    let x = 32;
+    for (const n of ['index', 'middle', 'ring', 'little']) {
+      const s = st.fingers[n];
+      g.fillStyle = s === 'straight' ? '#7dffb0' : s === 'bent' ? '#ff9b7a' : '#cccccc';
+      const t = `${n}: ${s === 'straight' ? 'up' : s === 'bent' ? 'bent' : '?'}`;
+      g.fillText(t, x, y0 + 26); x += g.measureText(t).width + 30;
+    }
+    g.fillStyle = '#cfe8ff'; g.fillText(`thumb: ${st.thumb}   ·   tracker's own label: ${st.mpLabel || 'none'} ${st.mpLabel ? Math.round(st.mpScore * 100) + '%' : ''}`, 32, y0 + 70);
+    g.fillStyle = '#fff'; g.font = 'bold 56px system-ui, sans-serif';
+    g.fillText(`Letter: ${hold.letter || st.letter || '—'}`, 32, y0 + 150);
+    const prog = holdProgress(now);           // the 2-second hold bar
+    g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(420, y0 + 110, 540, 40);
+    g.fillStyle = hold.fired ? '#7dffb0' : '#ffd27a'; g.fillRect(420, y0 + 110, 540 * prog, 40);
+    g.fillStyle = '#10161f'; g.font = 'bold 26px system-ui, sans-serif';
+    g.fillText(hold.fired ? 'held 2 s: counted' : prog > 0 ? 'hold…' : '', 436, y0 + 140);
+  }
+  panelTex.needsUpdate = true;
+}
+
+/* ---------- Starting the test: screen tap, remote button, keyboard, or the page button ---------- */
+const startOrRestart = () => { if (!test.running) startTest(); };
+document.getElementById('testBtn').addEventListener('click', startOrRestart);
+const controller = renderer.xr.getController(0);
+controller.addEventListener('select', startOrRestart);
+scene.add(controller);
+addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') startOrRestart(); });
+const padPrev = {};
+function pollPads() {
+  for (const pad of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+    if (!pad) continue;
+    const pressed = pad.buttons.map(b => b.pressed || b.value > 0.5), was = padPrev[pad.index] || [];
+    if (pressed.some((p, i) => p && !was[i])) startOrRestart();
+    padPrev[pad.index] = pressed;
+  }
+}
+renderer.xr.addEventListener('sessionend', () => { if (test.done) showResults(); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+startCamera();
+let lastDraw = 0;
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);
+  pollPads();
+  detect(now);
+  handRoot.visible = handSeen();
+  const col = hold.fired ? 0x7dffb0 : hold.letter ? 0xffd27a : 0x50ff90;
+  jointMat.color.setHex(col); boneMat.color.setHex(col);
+  updateHold(now);
+  updateTest(now);
+  if (now - lastDraw > 100) { drawPanel(now); lastDraw = now; }
+  renderer.render(scene, camera);
+});
+window.__asl = { st, hold, test, classify, startTest };
+</script>
+</body>
+</html>
