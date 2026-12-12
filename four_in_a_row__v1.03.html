@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Four in a Row v1.03</title>
+
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+
+    <style>
+      :root {
+          --bg: #f4f1e4;
+          --bg-accent: #e8e2c4;
+          --card: #ffffff;
+          --text: #2a2a2a;
+          --muted: #6b6b6b;
+          --heading: #1f3a5f;
+          --link: #1f5fa8;
+          --link-hover: #c0532b;
+          --border: #e2ddc8;
+          --shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+
+          /* Players: you are orange, the computer is blue. */
+          --you: #c0532b;
+          --you-tint: #f8e7de;
+          --cpu: #1f5fa8;
+          --cpu-tint: #e2ecf8;
+          --draw: #857d68;
+          --draw-tint: #efece1;
+
+          /* The board: a walnut frame with cream holes. */
+          --frame: #7a5a3d;
+          --hole: #f7f2e3;
+          --hole-hover: #fffcf3;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+          margin: 0;
+          padding: 0;
+          min-height: 100%;
+          font-family: "Inter", Arial, sans-serif;
+          color: var(--text);
+          background: linear-gradient(180deg, var(--bg-accent) 0%, var(--bg) 320px);
+      }
+
+      a { color: var(--link); text-decoration: none; font-weight: 500; }
+      a:hover, a:focus-visible { color: var(--link-hover); text-decoration: underline; }
+
+      .top { max-width: 980px; margin: 0 auto; padding: 18px 16px 0; font-size: 0.9rem; }
+
+      header { text-align: center; padding: 14px 16px 26px; }
+      header h1 {
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: clamp(1.9rem, 4.5vw, 2.6rem);
+          font-weight: 700;
+          letter-spacing: 0.03em;
+          color: var(--heading);
+          margin: 0;
+      }
+      header .sub { margin: 8px 0 0; color: var(--muted); }
+      header .rule { width: 64px; height: 4px; margin: 16px auto 0; border-radius: 2px; background: var(--link-hover); }
+
+      main { max-width: 980px; margin: 0 auto; padding: 0 16px 64px; }
+
+      /* ---------- Scoreboard ---------- */
+      .scoreboard {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+          margin-bottom: 20px;
+      }
+      .tile {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-top: 4px solid var(--c);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 10px 8px 12px;
+          text-align: center;
+          display: flex;              /* label on top, count at the bottom, */
+          flex-direction: column;     /* so counts line up even if a label wraps */
+          align-items: center;
+          justify-content: space-between;
+      }
+      .tile.you { --c: var(--you); }
+      .tile.cpu { --c: var(--cpu); }
+      .tile.draw { --c: var(--draw); }
+      .tile .label {
+          display: block;
+          font-size: 0.78rem;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          color: var(--muted);
+      }
+      .tile .dot {
+          display: inline-block;
+          width: 0.75em;
+          height: 0.75em;
+          margin-right: 0.4em;
+          border-radius: 50%;
+          background: var(--c);
+          vertical-align: -0.08em;
+      }
+      .tile .count {
+          display: inline-block;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 2.2rem;
+          font-weight: 700;
+          line-height: 1.15;
+          color: var(--c);
+          font-variant-numeric: tabular-nums;
+      }
+      .tile .count.bump { animation: bump 0.5s ease; }
+      @keyframes bump { 35% { transform: scale(1.3); } }
+      @media (max-width: 420px) {
+          .tile .label { font-size: 0.72rem; letter-spacing: 0.03em; }
+          .tile .dot { display: none; }   /* the colored top edge still marks each side */
+      }
+
+      /* ---------- Layout ---------- */
+      .layout {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 340px;
+          gap: 20px;
+          align-items: start;
+      }
+      .side { display: grid; gap: 20px; }
+      @media (max-width: 780px) {
+          .layout { grid-template-columns: minmax(0, 1fr); }
+      }
+
+      .card {
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 20px 22px;
+      }
+      .card h2, .card h3 { font-family: "Space Grotesk", Arial, sans-serif; color: var(--heading); margin: 0; }
+      .card h2 { font-size: 1.35rem; }
+      .card h3 {
+          font-size: 1.05rem;
+          margin-bottom: 12px;
+          padding-bottom: 8px;
+          border-bottom: 2px solid var(--border);
+      }
+      @media (max-width: 520px) {
+          .card { padding: 16px; }
+      }
+
+      .play-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 6px;
+      }
+      .pill {
+          font-size: 0.8rem;
+          font-weight: 600;
+          padding: 4px 11px;
+          border-radius: 999px;
+          color: var(--c);
+          background: var(--t);
+      }
+      .pill.you { --c: var(--you); --t: var(--you-tint); }
+      .pill.cpu { --c: var(--cpu); --t: var(--cpu-tint); }
+
+      /* ---------- Board ---------- */
+      .board-area { container-type: inline-size; display: flex; justify-content: center; }
+      .c4 {
+          --cell: min(60px, calc((100vw - 110px) / 7.36));
+          --pad: calc(var(--cell) * 0.18);
+          display: grid;
+          justify-items: center;
+          -webkit-user-select: none;
+          user-select: none;
+      }
+      @supports (width: 1cqw) {
+          .c4 { --cell: min(60px, calc((100cqw - 6px) / 7.36)); }
+      }
+
+      /* Row above the board where your disc hovers before you drop it */
+      .heads, .nums {
+          display: grid;
+          grid-template-columns: repeat(7, var(--cell));
+          padding: 0 var(--pad);
+      }
+      .heads { height: calc(var(--cell) * 0.95); }
+      .head { display: grid; place-items: center; cursor: pointer; }
+      .head .ghost {
+          width: 80%;
+          aspect-ratio: 1;
+          border-radius: 50%;
+          background: radial-gradient(circle at 34% 30%, #e7916b 0 12%, var(--you) 48%, #93391a 100%);
+          opacity: 0;
+          transform: translateY(-6px);
+          transition: opacity 0.12s, transform 0.12s;
+      }
+      .head.show .ghost { opacity: 1; transform: none; }
+      .nums { margin-top: 6px; }
+      @media (hover: none) {
+          /* No pointer to hover with on touch screens: a tap drops the disc straight away. */
+          .heads { display: none; }
+          .c4 { padding-top: 12px; }
+      }
+      .nums span { text-align: center; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+
+      .frame {
+          display: flex;
+          padding: var(--pad);
+          border-radius: calc(var(--pad) * 1.3);
+          background: var(--frame);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -2px 0 rgba(0, 0, 0, 0.2),
+                      0 8px 18px rgba(70, 45, 20, 0.28);
+      }
+
+      /* Each column is a button with its own stacking context. Inside it, from back to front:
+         the cream hole interiors (z-index -2), the discs (z-index -1), then the cells, whose
+         background is the frame with a see-through hole. A falling disc passes behind the frame. */
+      .col {
+          position: relative;
+          z-index: 0;
+          overflow: hidden;
+          display: flex;
+          flex-direction: column;
+          margin: 0;
+          padding: 0;
+          border: 0;
+          background: var(--frame);
+          font: inherit;
+          cursor: default;
+          -webkit-tap-highlight-color: transparent;
+      }
+      .c4.your-turn .col.open { cursor: pointer; }
+      .c4.thinking .col { cursor: progress; }
+      .col:focus-visible { outline: 3px solid var(--link); outline-offset: -3px; z-index: 1; }
+
+      .cell {
+          position: relative;
+          display: block;
+          width: var(--cell);
+          height: var(--cell);
+          background: radial-gradient(circle closest-side, transparent 78%, rgba(40, 25, 10, 0.55) 79%, var(--frame) 90%);
+      }
+      .cell::before {
+          content: "";
+          position: absolute;
+          inset: 9%;
+          z-index: -2;
+          border-radius: 50%;
+          background: var(--hole);
+          transition: background-color 0.12s;
+      }
+      .col.hover .cell::before { background: var(--hole-hover); }
+
+      .disc {
+          position: absolute;
+          inset: 9%;
+          z-index: -1;
+          border-radius: 50%;
+          visibility: hidden;
+          transition: opacity 0.3s;
+      }
+      .disc.you, .disc.cpu, .disc.preview { visibility: visible; }
+      .disc.you { background: radial-gradient(circle at 34% 30%, #e7916b 0 12%, var(--you) 48%, #93391a 100%); }
+      .disc.cpu { background: radial-gradient(circle at 34% 30%, #6fa0dc 0 12%, var(--cpu) 48%, #123d70 100%); }
+      .disc.preview { background: var(--you); opacity: 0.2; }
+      .disc.drop { animation: drop calc(150ms + var(--fall) * 55ms) both; }
+      @keyframes drop {
+          0%   { transform: translateY(calc(var(--fall) * -1 * var(--cell))); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+          72%  { transform: translateY(0); animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1); }
+          86%  { transform: translateY(-8%); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+          100% { transform: translateY(0); }
+      }
+      .disc.last::after {
+          content: "";
+          position: absolute;
+          inset: 40%;
+          border-radius: 50%;
+          background: rgba(255, 255, 255, 0.8);
+      }
+      /* A win circles the four (or more) winning discs; no colors change. The ring is drawn on the
+         cell, above the frame, so it shows fully around the hole. */
+      .cell.win::after {
+          content: "";
+          position: absolute;
+          inset: 3%;
+          z-index: 1;
+          border-radius: 50%;
+          border: calc(var(--cell) * 0.07) solid #fff;
+          box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+          pointer-events: none;
+      }
+      .disc.hint { box-shadow: inset 0 0 0 calc(var(--cell) * 0.06) #fff, inset 0 0 0 calc(var(--cell) * 0.1) rgba(0, 0, 0, 0.25); }
+
+      .status {
+          min-height: 1.5em;
+          margin: 16px 0 0;
+          text-align: center;
+          font-size: 1.05rem;
+          font-weight: 600;
+          color: var(--heading);
+      }
+      .status.you { color: var(--you); }
+      .status.cpu { color: var(--cpu); }
+      .status.draw { color: var(--draw); }
+      .status.thinking { color: var(--cpu); animation: pulse 0.9s ease-in-out infinite alternate; }
+      @keyframes pulse { from { opacity: 1; } to { opacity: 0.45; } }
+
+      .actions {
+          display: flex;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-top: 14px;
+      }
+      .btn {
+          font: inherit;
+          font-weight: 600;
+          font-size: 0.95rem;
+          padding: 9px 16px;
+          border-radius: 8px;
+          border: 1px solid transparent;
+          cursor: pointer;
+          transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+      }
+      .btn[hidden] { display: none; }
+      .btn:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+      .btn.primary { background: var(--heading); color: #fff; }
+      .btn.primary:hover { background: #2b4f7e; }
+      .btn.quiet { background: transparent; color: var(--muted); border-color: var(--border); }
+      .btn.quiet:hover { color: var(--text); border-color: #cbc3a6; }
+      .btn.quiet.armed { background: var(--you); border-color: var(--you); color: #fff; }
+
+      /* ---------- Randomness control ---------- */
+      .field-label { display: block; font-size: 0.9rem; font-weight: 500; margin-bottom: 6px; }
+      .slider-row { display: flex; align-items: center; gap: 12px; }
+      .slider-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--heading); cursor: pointer; }
+      .slider-row output {
+          min-width: 3.3em;
+          text-align: right;
+          font-family: "Space Grotesk", Arial, sans-serif;
+          font-size: 1.35rem;
+          font-weight: 700;
+          color: var(--heading);
+          font-variant-numeric: tabular-nums;
+      }
+      .hint { margin: 10px 0 0; font-size: 0.84rem; line-height: 1.45; color: var(--muted); }
+
+      /* ---------- Move list ---------- */
+      .moves-empty { margin: 0; font-size: 0.9rem; color: var(--muted); }
+      .moves-empty[hidden] { display: none; }
+      .moves {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          display: grid;
+          gap: 2px;
+          max-height: 420px;
+          overflow-y: auto;
+      }
+      .move {
+          display: grid;
+          grid-template-columns: 1.9em 12px minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 7px;
+          padding: 5px 6px;
+          border-radius: 6px;
+          font-size: 0.92rem;
+      }
+      .move:hover { background: #f7f4ea; }
+      .move:last-child { background: #f3efe2; }
+      .move.you { --c: var(--you); }
+      .move.cpu { --c: var(--cpu); }
+      .mv-n { text-align: right; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .mv-disc { width: 12px; height: 12px; border-radius: 50%; background: var(--c); }
+      .mv-at { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mv-at b { font-weight: 600; }
+      .tag {
+          font-size: 0.68rem;
+          font-weight: 600;
+          letter-spacing: 0.05em;
+          text-transform: uppercase;
+          padding: 2px 7px;
+          border-radius: 999px;
+      }
+      .tag.best { background: var(--cpu-tint); color: var(--cpu); }
+      .tag.random { background: #f4ebcf; color: #86681a; }
+
+      .ver { font-size: 0.45em; font-weight: 600; letter-spacing: 0.04em; color: #fff; background: var(--heading);
+             padding: 3px 9px; border-radius: 999px; vertical-align: middle; }
+      .select-row { display: flex; align-items: center; gap: 10px; }
+      .select-row select { font: inherit; font-size: 1rem; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); }
+      .toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+      .learn-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; }
+      .learn-bar[hidden] { display: none; }
+      .learn-bar .btn { padding: 7px 12px; }
+      .btn:disabled { opacity: 0.4; cursor: default; }
+      .learn-pos { min-width: 7.5em; text-align: center; font-size: 0.9rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .move.ahead { opacity: 0.4; }
+      .move.now { background: #e3eaf4; box-shadow: inset 3px 0 0 var(--heading); }
+      .move:last-child { background: transparent; }
+      .moves.jump .move { cursor: pointer; }
+
+      @media (prefers-reduced-motion: reduce) {
+          .disc.drop, .tile .count.bump, .status.thinking { animation: none; }
+      }
+    </style>
+</head>
+<body>
+  <nav class="top"><a href="index.html">&larr; PDUFOUR's AI ROOT</a></nav>
+
+  <header>
+    <h1>Four in a Row <span class="ver">v1.03</span></h1>
+    <p class="sub">Drop discs, get four in a line. You against the computer, taking turns to go first.</p>
+    <div class="rule"></div>
+  </header>
+
+  <main>
+    <section class="scoreboard" aria-label="Score">
+      <div class="tile you"><span class="label"><span class="dot"></span>You</span><span class="count" id="scoreYou">0</span></div>
+      <div class="tile draw"><span class="label">Draws</span><span class="count" id="scoreDraw">0</span></div>
+      <div class="tile cpu"><span class="label"><span class="dot"></span>Computer</span><span class="count" id="scoreCpu">0</span></div>
+    </section>
+
+    <div class="layout">
+      <section class="card play" aria-labelledby="gameTitle">
+        <div class="play-head">
+          <h2 id="gameTitle">Game 1</h2>
+          <span class="pill you" id="starter">You move first</span>
+        </div>
+
+        <div class="board-area">
+          <div class="c4" id="c4">
+            <div class="heads" id="heads" aria-hidden="true"></div>
+            <div class="frame" id="frame" role="group" aria-label="Board: choose a column"></div>
+            <div class="nums" aria-hidden="true">
+              <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="status" id="status" role="status"></p>
+
+        <div class="learn-bar" id="learnBar" hidden>
+          <button type="button" class="btn quiet" id="toStart" title="Back to the start">&#x23EE; Start</button>
+          <button type="button" class="btn quiet" id="back" title="Back one move ( [ )">&#x25C0; Back</button>
+          <span class="learn-pos" id="learnPos">Move 0 of 0</span>
+          <button type="button" class="btn quiet" id="fwd" title="Forward one move ( ] )">Forward &#x25B6;</button>
+          <button type="button" class="btn quiet" id="toEnd" title="To the last move">End &#x23ED;</button>
+          <button type="button" class="btn primary" id="cpuMove">Computer moves</button>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="btn primary" id="nextBtn" hidden>Next game</button>
+          <button type="button" class="btn quiet" id="resetBtn">Reset series</button>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="card">
+          <h3>Computer randomness</h3>
+          <label for="randomPct" class="field-label">Chance each computer move is random</label>
+          <div class="slider-row">
+            <input type="range" id="randomPct" min="0" max="100" step="1" value="20" autocomplete="off">
+            <output id="randomOut" for="randomPct">20%</output>
+          </div>
+          <p class="hint">At 0% the computer always plays the best move it can find by looking several moves ahead. At 100% every move is random. A change applies from the computer's next move.</p>
+        </section>
+
+        <section class="card">
+          <h3>Computer lookahead</h3>
+          <div class="select-row">
+            <label for="depth" class="field-label" style="margin:0">Moves the computer looks ahead</label>
+            <select id="depth">
+              <option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option>
+            </select>
+          </div>
+          <p class="hint">More moves ahead plays stronger. Even at 8 the computer usually decides in well under a second. Applies from the computer&rsquo;s next move.</p>
+        </section>
+
+        <section class="card">
+          <h3>Learning Mode</h3>
+          <label class="toggle"><input type="checkbox" id="learnMode"> Wind moves back and forward</label>
+          <p class="hint">Step back through the game, even to the start, and forward again with the buttons under the board
+            (or the [ and ] keys), or click a move in the list. Play a different move from any point to try a new line;
+            where it's the computer's turn, press “Computer moves”. Once you wind back, the game is practice and its result
+            isn't added to the score.</p>
+        </section>
+
+        <section class="card">
+          <h3>Moves this game</h3>
+          <p class="moves-empty" id="movesEmpty"></p>
+          <ol class="moves" id="moves"></ol>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    /* ---------- Game rules and the computer player (no page code here) ---------- */
+    const FourInARow = (() => {
+      'use strict';
+
+      const COLS = 7, ROWS = 6, SIZE = COLS * ROWS;
+      const ORDER = [3, 2, 4, 1, 5, 0, 6];             // try central columns first
+      const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
+      const WIN = 1000000;
+      // Value of a line of four that holds 0-3 discs of one player and none of the other's.
+      const LINE_SCORE = [0, 1, 6, 40, 0];
+
+      // Cells are numbered column by column, bottom row first.
+      const cellAt = (c, r) => c * ROWS + r;
+      const inside = (c, r) => c >= 0 && c < COLS && r >= 0 && r < ROWS;
+
+      // All 69 lines of four cells, flattened four entries at a time.
+      const LINE_CELLS = [];
+      for (let c = 0; c < COLS; c++) {
+        for (let r = 0; r < ROWS; r++) {
+          for (const [dc, dr] of DIRS) {
+            if (!inside(c + 3 * dc, r + 3 * dr)) continue;
+            for (let k = 0; k < 4; k++) LINE_CELLS.push(cellAt(c + k * dc, r + k * dr));
+          }
+        }
+      }
+
+      /** The row a disc dropped in column c lands in, or ROWS if the column is full. */
+      function landingRow(board, c) {
+        let r = 0;
+        while (r < ROWS && board[cellAt(c, r)]) r++;
+        return r;
+      }
+
+      /** The cells of player p's run of four or more through (c, r), or null. */
+      function winningLine(board, c, r, p) {
+        for (const [dc, dr] of DIRS) {
+          const run = [cellAt(c, r)];
+          for (const s of [1, -1]) {
+            let cc = c + s * dc, rr = r + s * dr;
+            while (inside(cc, rr) && board[cellAt(cc, rr)] === p) {
+              run.push(cellAt(cc, rr));
+              cc += s * dc;
+              rr += s * dr;
+            }
+          }
+          if (run.length >= 4) return run;
+        }
+        return null;
+      }
+
+      /** Fast check used by the search: does p's disc at (c, r) make four? */
+      function isWin(b, c, r, p) {
+        for (const [dc, dr] of DIRS) {
+          let n = 1, cc = c + dc, rr = r + dr;
+          while (n < 4 && inside(cc, rr) && b[cc * ROWS + rr] === p) { n++; cc += dc; rr += dr; }
+          cc = c - dc; rr = r - dr;
+          while (n < 4 && inside(cc, rr) && b[cc * ROWS + rr] === p) { n++; cc -= dc; rr -= dr; }
+          if (n >= 4) return true;
+        }
+        return false;
+      }
+
+      /** Static score for player p (to move): open lines weighted by how full they are, plus the center column. */
+      function evaluate(b, p) {
+        const o = 3 - p;
+        let s = 0;
+        for (let i = 0; i < LINE_CELLS.length; i += 4) {
+          let mine = 0, theirs = 0;
+          for (let k = i; k < i + 4; k++) {
+            const v = b[LINE_CELLS[k]];
+            if (v === p) mine++;
+            else if (v === o) theirs++;
+          }
+          if (!theirs) s += LINE_SCORE[mine];
+          else if (!mine) s -= LINE_SCORE[theirs];
+        }
+        for (let r = 0; r < ROWS; r++) {
+          const v = b[cellAt(3, r)];
+          if (v === p) s += 3;
+          else if (v === o) s -= 3;
+        }
+        return s;
+      }
+
+      /**
+       * Search for player p's best columns: negamax with alpha-beta pruning, deepened one
+       * move at a time until timeMs runs out. Returns { cols, depth, score } from the
+       * deepest search that finished; cols holds every column that scored best.
+       */
+      function search(board, p, timeMs, maxDepth = Infinity) {
+        const b = Int8Array.from(board);
+        const h = new Int8Array(COLS);
+        let filled = 0;
+        for (let c = 0; c < COLS; c++) { h[c] = landingRow(b, c); filled += h[c]; }
+
+        const deadline = performance.now() + timeMs;
+        let nodes = 0, outOfTime = false;
+
+        function winsNow(c, q) {
+          const r = h[c];
+          if (r === ROWS) return false;
+          b[c * ROWS + r] = q;
+          const won = isWin(b, c, r, q);
+          b[c * ROWS + r] = 0;
+          return won;
+        }
+
+        // Score for q, who is to move, `ply` moves below the root.
+        function negamax(depth, alpha, beta, q, ply) {
+          if ((++nodes & 1023) === 0 && performance.now() > deadline) outOfTime = true;
+          if (outOfTime) return 0;
+          if (filled === SIZE) return 0;                                   // board full: draw
+          for (let c = 0; c < COLS; c++) if (winsNow(c, q)) return WIN - ply - 1;
+
+          const o = 3 - q;
+          let threats = 0, block = -1;
+          for (let c = 0; c < COLS; c++) if (winsNow(c, o)) { threats++; block = c; }
+          if (threats > 1) return -(WIN - ply - 2);                        // can't block both
+          if (depth === 0) return evaluate(b, q);
+
+          let best = -Infinity;
+          for (let k = 0; k < COLS; k++) {
+            const c = threats ? block : ORDER[k];                          // a threat must be blocked
+            const r = h[c];
+            if (r < ROWS) {
+              b[c * ROWS + r] = q; h[c]++; filled++;
+              const v = -negamax(depth - 1, -beta, -alpha, o, ply + 1);
+              b[c * ROWS + r] = 0; h[c]--; filled--;
+              if (v > best) best = v;
+              if (v > alpha) alpha = v;
+              if (alpha >= beta) break;
+            }
+            if (threats) break;
+          }
+          return best;
+        }
+
+        for (const c of ORDER) if (winsNow(c, p)) return { cols: [c], depth: 1, score: WIN - 1 };
+
+        let order = ORDER.filter(c => h[c] < ROWS);
+        let found = { cols: order.slice(0, 1), depth: 0, score: 0 };
+        for (let depth = 1; depth <= Math.min(maxDepth, SIZE - filled); depth++) {
+          let best = -Infinity, cols = [];
+          for (const c of order) {
+            const r = h[c];
+            b[c * ROWS + r] = p; h[c]++; filled++;
+            // Search each reply with a window just below the best score so far, so that
+            // moves which tie with it get exact scores.
+            const v = -negamax(depth - 1, -Infinity, best === -Infinity ? Infinity : 1 - best, 3 - p, 1);
+            b[c * ROWS + r] = 0; h[c]--; filled--;
+            if (outOfTime) break;
+            if (v > best) { best = v; cols = [c]; }
+            else if (v === best) cols.push(c);
+          }
+          if (outOfTime) break;
+          found = { cols, depth, score: best };
+          order = cols.concat(order.filter(c => !cols.includes(c)));      // best first next time
+          if (Math.abs(best) > WIN - 100) break;                            // forced win or loss proven
+        }
+
+        // Lost against perfect play: still block an immediate threat, in case the opponent misses it.
+        if (found.score < -(WIN - 100)) {
+          const blocking = found.cols.filter(c => winsNow(c, 3 - p));
+          if (blocking.length) found.cols = blocking;
+        }
+        return found;
+      }
+
+      const pick = (list, rand) => list[Math.floor(rand() * list.length)];
+
+      /**
+       * The computer's move for player p: with probability randomPct/100 a random column
+       * that isn't full, otherwise one of the best columns found by looking up to maxDepth moves ahead.
+       */
+      function chooseMove(board, p, randomPct, timeMs = 500, rand = Math.random, maxDepth = Infinity) {
+        if (rand() * 100 < randomPct) {
+          const open = [];
+          for (let c = 0; c < COLS; c++) if (landingRow(board, c) < ROWS) open.push(c);
+          return { col: pick(open, rand), kind: 'random' };
+        }
+        const { cols, depth } = search(board, p, timeMs, maxDepth);
+        return { col: pick(cols, rand), kind: 'best', depth };
+      }
+
+      return { COLS, ROWS, cellAt, landingRow, winningLine, search, chooseMove };
+    })();
+  </script>
+
+  <script>
+    /* ---------- The page: board, scoreboard, move list and controls ---------- */
+    (() => {
+      'use strict';
+      const { COLS, ROWS, cellAt, winningLine, chooseMove } = FourInARow;
+
+      const YOU = 1, CPU = 2;     // you are orange, the computer is blue
+      const THINK_MS = 350;       // pause before the computer moves
+      const SEARCH_MS = 8000;     // safety limit on the computer's thinking time; the lookahead setting normally ends it first
+
+      const $ = id => document.getElementById(id);
+      const ui = {
+        c4: $('c4'), heads: $('heads'), frame: $('frame'),
+        status: $('status'), moves: $('moves'), movesEmpty: $('movesEmpty'),
+        title: $('gameTitle'), starter: $('starter'), next: $('nextBtn'), reset: $('resetBtn'),
+        slider: $('randomPct'), sliderOut: $('randomOut'), depth: $('depth'),
+        learn: $('learnMode'), learnBar: $('learnBar'), learnPos: $('learnPos'),
+        toStart: $('toStart'), back: $('back'), fwd: $('fwd'), toEnd: $('toEnd'), cpuMove: $('cpuMove'),
+        count: { you: $('scoreYou'), cpu: $('scoreCpu'), draw: $('scoreDraw') },
+      };
+
+      const score = { you: 0, cpu: 0, draw: 0 };
+      let game = 0;           // 1-based game number in the series
+      let board = [];         // 42 cells, column by column from the bottom: 0 empty, YOU or CPU
+      let heights = [];       // discs in each column
+      let moves = [];         // { who, col, row, kind, depth }: the whole game, including moves "ahead" after winding back
+      let cursor = 0;         // how many of those moves are on the board now
+      let turn = YOU;
+      let result = null;      // null while playing, then 'you' | 'cpu' | 'draw'
+      let line = null;        // the winning cells, if any
+      let scored = false;     // this game's result has been added to the score
+      let practice = false;   // the game was wound back: later results are not scored
+      let practiceResult = false;
+      let thinking = false;
+      let hover = -1;         // column under the pointer or keyboard focus
+      let lastPointer = 'mouse';
+      let timer = null;
+
+      const learning = () => ui.learn.checked;
+      const starterOf = n => (n % 2 === 1 ? YOU : CPU);   // you start odd-numbered games, the computer even ones
+      const turnAt = k => (k % 2 === 0 ? starterOf(game) : 3 - starterOf(game));
+
+      // Build the board: a button per column holding six cells, top row first.
+      const colEls = [], headEls = [], discEls = [];
+      for (let c = 0; c < COLS; c++) {
+        const col = document.createElement('button');
+        col.type = 'button';
+        col.className = 'col';
+        for (let r = ROWS - 1; r >= 0; r--) {
+          const cell = document.createElement('span');
+          const disc = document.createElement('span');
+          cell.className = 'cell';
+          disc.className = 'disc';
+          cell.appendChild(disc);
+          col.appendChild(cell);
+          discEls[cellAt(c, r)] = disc;
+        }
+        col.addEventListener('click', () => humanMove(c));
+        col.addEventListener('pointerenter', () => setHover(c));
+        col.addEventListener('focus', () => setHover(c));
+        col.addEventListener('blur', () => setHover(-1));
+        col.addEventListener('keydown', e => {
+          const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+          if (!step) return;
+          e.preventDefault();
+          colEls[(c + step + COLS) % COLS].focus();
+        });
+        ui.frame.appendChild(col);
+        colEls.push(col);
+
+        const head = document.createElement('span');
+        head.className = 'head';
+        head.innerHTML = '<span class="ghost"></span>';
+        head.addEventListener('click', () => humanMove(c));
+        head.addEventListener('pointerenter', () => setHover(c));
+        ui.heads.appendChild(head);
+        headEls.push(head);
+      }
+      ui.c4.addEventListener('pointerleave', () => setHover(-1));
+      ui.c4.addEventListener('pointerdown', e => { lastPointer = e.pointerType; });
+
+      // Number keys 1-7 drop a disc in that column; in Learning Mode, [ and ] step back and forward.
+      document.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select')) return;
+        if (/^[1-7]$/.test(e.key)) humanMove(Number(e.key) - 1);
+        else if (learning() && e.key === '[') goTo(cursor - 1);
+        else if (learning() && e.key === ']') goTo(cursor + 1, true);
+      });
+
+      function startGame(n) {
+        clearTimeout(timer); thinking = false;
+        game = n;
+        moves = []; cursor = 0;
+        scored = false; practice = false; practiceResult = false;
+        rebuild();
+        render();
+        if (turn === CPU) computerTurn();
+      }
+
+      // Set the board to the first `cursor` moves, and work out whose turn it is and whether the game is over.
+      function rebuild(animateLast = false) {
+        board = Array(COLS * ROWS).fill(0);
+        heights = Array(COLS).fill(0);
+        discEls.forEach(disc => { disc.className = 'disc'; disc.style.removeProperty('--fall'); });
+        for (let k = 0; k < cursor; k++) {
+          const m = moves[k];
+          board[cellAt(m.col, m.row)] = m.who; heights[m.col]++;
+          const disc = discEls[cellAt(m.col, m.row)];
+          disc.classList.add(m.who === YOU ? 'you' : 'cpu');
+          if (animateLast && k === cursor - 1) { disc.style.setProperty('--fall', ROWS - m.row); disc.classList.add('drop'); }
+        }
+        turn = turnAt(cursor);
+        result = null; line = null;
+        if (cursor > 0) {
+          const m = moves[cursor - 1];
+          line = winningLine(board, m.col, m.row, m.who);
+          if (line) result = m.who === YOU ? 'you' : 'cpu';
+          else if (cursor === COLS * ROWS) result = 'draw';
+        }
+      }
+
+      function humanMove(c) {
+        if (result || thinking || turn !== YOU || heights[c] >= ROWS) return;
+        if (lastPointer === 'touch') hover = -1;   // no lingering preview after a tap
+        place(c, YOU, null);
+      }
+
+      function computerTurn() {
+        thinking = true;
+        render();
+        timer = setTimeout(() => {
+          const move = chooseMove(board, CPU, Number(ui.slider.value), SEARCH_MS, Math.random, Number(ui.depth.value));
+          thinking = false;
+          place(move.col, CPU, move.kind, move.depth);
+        }, THINK_MS);
+      }
+
+      function place(c, who, kind, depth) {
+        if (cursor < moves.length) { moves.length = cursor; practice = true; }   // a new line of play from a wound-back position
+        const r = heights[c];
+        moves.push({ who, col: c, row: r, kind, depth });
+        cursor = moves.length;
+        rebuild(true);
+        if (result) {
+          if (!scored && !practice) {
+            scored = true; practiceResult = false;
+            score[result]++;
+            bump(ui.count[result]);
+          } else practiceResult = true;
+          render();
+          if (ui.frame.contains(document.activeElement)) ui.next.focus();
+          return;
+        }
+        if (turn === CPU) computerTurn(); else render();
+      }
+
+      /* ---------- Learning Mode: wind the game back and forward ---------- */
+      function goTo(k, animate = false) {
+        if (!learning()) return;
+        k = Math.max(0, Math.min(moves.length, k));
+        if (thinking) { clearTimeout(timer); thinking = false; }
+        if (k < moves.length) practice = true;
+        const forwardOne = animate && k === cursor + 1;
+        cursor = k;
+        rebuild(forwardOne);
+        render();
+      }
+      ui.toStart.addEventListener('click', () => goTo(0));
+      ui.back.addEventListener('click', () => goTo(cursor - 1));
+      ui.fwd.addEventListener('click', () => goTo(cursor + 1, true));
+      ui.toEnd.addEventListener('click', () => goTo(moves.length));
+      ui.cpuMove.addEventListener('click', () => { if (!result && !thinking && turn === CPU) computerTurn(); });
+      ui.learn.addEventListener('change', () => {
+        try { localStorage.setItem('fiar.learning', ui.learn.checked ? '1' : '0'); } catch (e) { /* no storage */ }
+        if (!learning()) {
+          // Leaving Learning Mode: play continues from the position on the board
+          if (cursor < moves.length) { moves.length = cursor; practice = true; }
+          render();
+          if (!result && !thinking && turn === CPU) computerTurn();
+        } else render();
+      });
+      ui.moves.addEventListener('click', e => {
+        const item = e.target.closest('li[data-k]');
+        if (item && learning()) goTo(Number(item.dataset.k) + 1);
+      });
+
+      function setHover(c) {
+        hover = c;
+        renderHover();
+      }
+
+      // Your disc waits above the column you're pointing at, with a faint preview where it would land.
+      function renderHover() {
+        const active = !result && !thinking && turn === YOU && hover >= 0 && heights[hover] < ROWS;
+        headEls.forEach((head, c) => head.classList.toggle('show', active && c === hover));
+        colEls.forEach((col, c) => col.classList.toggle('hover', active && c === hover));
+        discEls.forEach(disc => disc.classList.remove('preview'));
+        if (active) discEls[cellAt(hover, heights[hover])].classList.add('preview');
+      }
+
+      function render() {
+        const over = result !== null;
+        const yourTurn = !over && !thinking && turn === YOU;
+
+        for (const k in score) ui.count[k].textContent = score[k];
+
+        const youStarted = starterOf(game) === YOU;
+        ui.title.textContent = `Game ${game}` + (practice ? ' (practice)' : '');
+        ui.starter.textContent = youStarted ? 'You move first' : 'Computer moves first';
+        ui.starter.className = 'pill ' + (youStarted ? 'you' : 'cpu');
+
+        ui.c4.className = 'c4'
+          + (yourTurn ? ' your-turn' : '')
+          + (thinking ? ' thinking' : '')
+          + (line ? ' has-winner' : '');
+        ui.frame.setAttribute('aria-busy', String(thinking));
+
+        colEls.forEach((col, c) => {
+          const left = ROWS - heights[c];
+          col.classList.toggle('open', left > 0);
+          col.setAttribute('aria-disabled', String(!yourTurn || left === 0));
+          col.setAttribute('aria-label', `Column ${c + 1}: ` + (left ? `${left} of ${ROWS} spaces free` : 'full'));
+        });
+
+        const last = cursor ? moves[cursor - 1] : null;
+        discEls.forEach((disc, i) => {
+          disc.parentElement.classList.toggle('win', !!line && line.includes(i));   // ring on the cell
+          disc.classList.toggle('last', !!last && i === cellAt(last.col, last.row));
+        });
+        renderHover();
+
+        const note = practiceResult || (over && practice && !scored) ? ' (practice: not scored)' : '';
+        let text, tone = '';
+        if (result === 'you') { text = `You win game ${game}!${note}`; tone = 'you'; }
+        else if (result === 'cpu') { text = `The computer wins game ${game}.${note}`; tone = 'cpu'; }
+        else if (result === 'draw') { text = `Game ${game} is a draw: the board is full.${note}`; tone = 'draw'; }
+        else if (thinking) { text = 'Computer is thinking…'; tone = 'thinking'; }
+        else if (turn === CPU) { text = 'Computer to move: press “Computer moves”, or step forward.'; tone = 'cpu'; }
+        else if (cursor) text = 'Your move.';
+        else text = matchMedia('(hover: none)').matches ? 'Your move: tap a column.' : 'Your move: click a column, or press 1–7.';
+        ui.status.textContent = text;
+        ui.status.className = 'status ' + tone;
+
+        // Learning Mode controls
+        ui.learnBar.hidden = !learning();
+        ui.learnPos.textContent = `Move ${cursor} of ${moves.length}`;
+        ui.toStart.disabled = ui.back.disabled = cursor === 0;
+        ui.fwd.disabled = ui.toEnd.disabled = cursor === moves.length;
+        ui.cpuMove.disabled = over || thinking || turn !== CPU;
+
+        ui.movesEmpty.hidden = moves.length > 0;
+        ui.movesEmpty.textContent = youStarted ? 'No moves yet. You go first.' : 'No moves yet. The computer goes first.';
+        ui.moves.classList.toggle('jump', learning());
+        ui.moves.innerHTML = moves.map((m, k) => {
+          const you = m.who === YOU;
+          const tag = !m.kind ? '<span></span>'
+            : m.kind === 'random' ? '<span class="tag random" title="Column picked at random">random</span>'
+            : `<span class="tag best" title="Best move found by looking ${m.depth} move${m.depth === 1 ? '' : 's'} ahead">best · ${m.depth}</span>`;
+          return `<li class="move ${you ? 'you' : 'cpu'}${k >= cursor ? ' ahead' : ''}${k === cursor - 1 ? ' now' : ''}" data-k="${k}" data-cell="${cellAt(m.col, m.row)}">`
+            + `<span class="mv-n">${k + 1}.</span>`
+            + '<span class="mv-disc"></span>'
+            + `<span class="mv-at">${you ? 'You' : 'Computer'} &rarr; <b>column ${m.col + 1}</b></span>`
+            + tag + '</li>';
+        }).join('');
+        const nowEl = ui.moves.querySelector('.now');
+        // Keep the current move visible by scrolling the move list only, never the page
+        if (!learning()) ui.moves.scrollTop = ui.moves.scrollHeight;
+        else if (nowEl) {
+          const box = ui.moves.getBoundingClientRect(), r = nowEl.getBoundingClientRect();
+          if (r.top < box.top) ui.moves.scrollTop += r.top - box.top;
+          else if (r.bottom > box.bottom) ui.moves.scrollTop += r.bottom - box.bottom;
+        }
+
+        ui.next.hidden = !over;
+        if (over) {
+          const n = game + 1;
+          ui.next.textContent = `Play game ${n} (${n % 2 === 1 ? 'you start' : 'computer starts'})`;
+        }
+      }
+
+      function bump(node) {
+        node.classList.remove('bump');
+        void node.offsetWidth;   // restart the animation
+        node.classList.add('bump');
+      }
+
+      // Hovering a move in the list rings its disc on the board (moves still on the board).
+      ui.moves.addEventListener('mouseover', e => {
+        const item = e.target.closest('li[data-cell]');
+        const target = item && Number(item.dataset.k) < cursor ? Number(item.dataset.cell) : -1;
+        discEls.forEach((disc, i) => disc.classList.toggle('hint', i === target));
+      });
+      ui.moves.addEventListener('mouseleave', () => discEls.forEach(disc => disc.classList.remove('hint')));
+
+      const showPct = () => { ui.sliderOut.textContent = ui.slider.value + '%'; };
+      ui.slider.addEventListener('input', showPct);
+      showPct();
+
+      // Lookahead (4-8 moves), remembered between visits
+      try {
+        const d = localStorage.getItem('fiar.depth'); if (d && +d >= 4 && +d <= 8) ui.depth.value = d;
+        ui.learn.checked = localStorage.getItem('fiar.learning') === '1';
+      } catch (e) { /* no storage */ }
+      ui.depth.addEventListener('change', () => { try { localStorage.setItem('fiar.depth', ui.depth.value); } catch (e) { /* no storage */ } });
+
+      ui.next.addEventListener('click', () => startGame(game + 1));
+
+      // Reset asks for a second click once there is something to lose.
+      let armed = false, armTimer = null;
+      function disarm() {
+        armed = false;
+        clearTimeout(armTimer);
+        ui.reset.textContent = 'Reset series';
+        ui.reset.classList.remove('armed');
+      }
+      ui.reset.addEventListener('click', () => {
+        const somethingToLose = game > 1 || moves.length > 0;
+        if (somethingToLose && !armed) {
+          armed = true;
+          ui.reset.textContent = 'Click again to reset';
+          ui.reset.classList.add('armed');
+          armTimer = setTimeout(disarm, 3000);
+          return;
+        }
+        disarm();
+        score.you = score.cpu = score.draw = 0;
+        startGame(1);
+      });
+
+      window.__fiar = { get moves() { return moves; }, get cursor() { return cursor; }, get turn() { return turn; }, get result() { return result; }, get thinking() { return thinking; }, score, humanMove, goTo };
+      startGame(1);
+    })();
+  </script>
+</body>
+</html>
